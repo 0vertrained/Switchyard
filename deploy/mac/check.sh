@@ -100,10 +100,12 @@ else
     fix "Tailscale is not connected on this Mac. Open Tailscale and connect."
   else
     served="$(ts serve status 2> /dev/null || true)"
-    if grep -qE -- "/v1/? +proxy +http://127\.0\.0\.1:$LOCAL_PORT/v1" <<< "$served"; then
-      ok "Tailscale Serve shares /v1 at http://$IP:$TAILNET_PORT/v1, and nothing else of Switchyard's."
+    if grep -qE -- "tcp://[^ ]+:$TAILNET_PORT" <<< "$served" && grep -qF -- "|--> tcp://127.0.0.1:$LOCAL_PORT" <<< "$served"; then
+      ok "Tailscale Serve forwards http://$IP:$TAILNET_PORT to the gateway."
+    elif grep -qE -- "/v1/? +proxy +http://127\.0\.0\.1:$LOCAL_PORT/v1" <<< "$served"; then
+      fix "Tailscale Serve shares the gateway the first way setup.sh did it, which Ensemble's server cannot reach by address. Run setup.sh again."
     else
-      fix "Tailscale Serve is not sharing the gateway's /v1. Run setup.sh again to share it."
+      fix "Tailscale Serve is not sharing the gateway. Run setup.sh again to share it."
     fi
   fi
 fi
@@ -133,9 +135,10 @@ if [ "$calls" = no ] && [ "$fixes" -eq 0 ] && [ -n "$IP" ]; then
     y | Y | yes | Yes | YES)
       reached="$(ssh -o ConnectTimeout=20 "root@$SERVER" "curl -s -o /dev/null -w '%{http_code} ' --max-time 20 http://$IP:$TAILNET_PORT/v1/models; curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://$IP:$TAILNET_PORT/admin/keys")" || reached="no answer from $SERVER"
       case "$reached" in
-        "401 404") ok "The server reaches /v1, which asks it for a key, and nothing else here. Nothing is in the way." ;;
+        "401 401") ok "The server reaches Switchyard, which asks it for a key. Nothing is in the way." ;;
         "000 "*) fix "The server cannot reach this Mac. On the server, as root: ufw insert 1 allow out on tailscale0 to $IP port $TAILNET_PORT proto tcp" ;;
-        *) fix "The server's check answered '$reached', not '401 404'." ;;
+        "404 404") fix "The server reaches this Mac, but Tailscale Serve shares the gateway the first way setup.sh did it. Run setup.sh again." ;;
+        *) fix "The server's check answered '$reached', not '401 401'." ;;
       esac
       ;;
   esac

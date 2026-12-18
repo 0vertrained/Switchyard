@@ -10,12 +10,15 @@
 #
 # What it does, in order:
 #   1. Checks for Docker Desktop and Tailscale, and that the ports it needs are free.
-#   2. Writes .env beside compose.yaml the first time: random admin and hashing keys, and the Ollama key, which
-#      it asks you for without showing it. Only your account can read .env.
+#   2. Writes .env beside compose.yaml the first time: random admin and hashing keys, the Ollama key, and if you
+#      give one, an Anthropic key for Switchyard to fall back to Claude with. It asks for keys without showing
+#      them. Only your account can read .env.
 #   3. Builds and starts the stack with config/ensemble.yaml, and waits for the gateway.
 #   4. Sends one short request through the gateway to Ollama Cloud, with a key made for that and revoked after.
-#   5. Shares the gateway's /v1 with your tailnet through Tailscale Serve, at http://<this Mac's Tailscale
-#      address>:8080/v1. Nothing else: the admin API, the metrics and the dashboards stay on this Mac.
+#      If Ollama turns it down (a usage limit, a wrong key), it says so and goes on.
+#   5. Shares the gateway's port with your tailnet through Tailscale Serve, at http://<this Mac's Tailscale
+#      address>:8080/v1. Everything there needs a key, or the admin token that stays in .env, apart from health
+#      checks and metrics. The dashboards stay on this Mac.
 #   6. The first time, makes Ensemble's key and shows it, once.
 #   7. Offers to let Ensemble's server reach this Mac, which the server's firewall otherwise refuses, and
 #      checks that it can.
@@ -23,6 +26,7 @@
 # Options:
 #   --new-key       revoke Ensemble's key and make a new one
 #   --ollama-key    ask for the Ollama key again
+#   --anthropic-key ask for the Anthropic key again (an empty answer turns the fallback to Claude off)
 #   --server NAME   Ensemble's server, as Tailscale names it (default: ensemble)
 set -euo pipefail
 
@@ -32,17 +36,19 @@ cd "$ROOT"
 
 NEW_KEY=no
 ASK_OLLAMA=no
+ASK_ANTHROPIC=no
 SERVER="${ENSEMBLE_SERVER:-ensemble}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --new-key) NEW_KEY=yes ;;
     --ollama-key) ASK_OLLAMA=yes ;;
+    --anthropic-key) ASK_ANTHROPIC=yes ;;
     --server)
       [ $# -ge 2 ] || { echo "--server needs a name." >&2; exit 2; }
       SERVER="$2"
       shift
       ;;
-    -h | --help) sed -n '2,26p' "$HERE/setup.sh"; exit 0 ;;
+    -h | --help) sed -n '2,30p' "$HERE/setup.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -153,6 +159,18 @@ if [ "$ASK_OLLAMA" = yes ] || [ -z "$(env_get OLLAMA_API_KEY)" ]; then
   env_put OLLAMA_API_KEY "$ollama_key"
   ollama_key=""
 fi
+# Asked once; an empty answer is kept, so it is not asked again unless --anthropic-key is given.
+if [ "$ASK_ANTHROPIC" = yes ] || ! grep -qE '^ANTHROPIC_API_KEY=' .env; then
+  say "When Ollama cannot answer (a usage limit, an outage), Switchyard can fall back to Claude through"
+  say "Anthropic's API. Paste an Anthropic API key to turn that on, or press Enter to skip. It is not shown."
+  printf 'Anthropic key (optional): '
+  anthropic_key=""
+  IFS= read -rs anthropic_key || true
+  printf '\n'
+  env_put ANTHROPIC_API_KEY "$anthropic_key"
+  if [ -n "$anthropic_key" ]; then say "Claude is the fallback."; else say "No fallback to Claude."; fi
+  anthropic_key=""
+fi
 chmod 600 .env
 say "Kept in $ROOT/.env, which only your account can read."
 
@@ -175,18 +193,30 @@ say "The gateway answers at http://127.0.0.1:$LOCAL_PORT, on this Mac only."
 
 step "Sending one short request through it to Ollama Cloud"
 result="$(admin check || true)"
+OLLAMA_OK=yes
 case "$result" in
+  "ok anthropic/"*)
+    say "${result#ok }."
+    say "Ollama did not answer, so Claude did. Switchyard falls back to it until Ollama answers again."
+    ;;
   "ok "*) say "${result#ok }." ;;
-  *) stop "The request did not get through: ${result#fail }
-If Ollama refused the key, run this again with --ollama-key to give it again." ;;
+  *)
+    OLLAMA_OK=no
+    say "It did not get through: ${result#fail }"
+    say "The rest goes on: this is between Switchyard and Ollama. See the note at the end."
+    ;;
 esac
 
-step "Sharing the gateway's /v1 with your tailnet"
+step "Sharing the gateway with your tailnet"
+# A TCP forward, not Serve's HTTP mode: that one finds its handler by the name a caller used, and Ensemble's
+# server, which does not use Tailscale's DNS, calls by address. The HTTP share of /v1 that setup.sh made
+# before goes first.
 ts serve --http="$TAILNET_PORT" --set-path=/v1 off > /dev/null 2>&1 || true
-ts serve --bg --http="$TAILNET_PORT" --set-path=/v1 "http://127.0.0.1:$LOCAL_PORT/v1" ||
+ts serve --tcp="$TAILNET_PORT" off > /dev/null 2>&1 || true
+ts serve --bg --tcp="$TAILNET_PORT" "tcp://127.0.0.1:$LOCAL_PORT" ||
   stop "Tailscale Serve did not start. What it said is above."
 URL="http://$IP:$TAILNET_PORT/v1"
-say "Your tailnet reaches it at $URL. Nothing else of Switchyard's is shared."
+say "Your tailnet reaches it at $URL. Calls need a key, and the admin API the token in .env."
 
 step "Ensemble's key"
 if [ "$NEW_KEY" = yes ]; then result="$(admin key --new || true)"; else result="$(admin key || true)"; fi
@@ -203,7 +233,7 @@ esac
 step "Letting Ensemble's server reach this Mac"
 RULE="ufw insert 1 allow out on tailscale0 to $IP port $TAILNET_PORT proto tcp"
 say "Ensemble's server refuses to start connections to your devices. To call Switchyard it needs one"
-say "exception: this Mac, $IP, on port $TAILNET_PORT, where only /v1 answers, and only to a key."
+say "exception: this Mac, $IP, on port $TAILNET_PORT, where Switchyard answers only to a key."
 say "This runs one command on '$SERVER' as root, over Tailscale SSH:"
 say "  $RULE"
 printf 'Run it now? [y/N] '
@@ -212,14 +242,14 @@ IFS= read -r answer || true
 done_it=no
 case "$answer" in
   y | Y | yes | Yes | YES)
-    # The rule, then two checks from the server: /v1 asks for a key (401), and nothing else is shared (404).
+    # The rule, then two checks from the server: calls ask for a key (401), and so does the admin API (401).
     remote="$RULE > /dev/null && { curl -s -o /dev/null -w '%{http_code} ' --max-time 20 $URL/models; curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://$IP:$TAILNET_PORT/admin/keys; }"
     if reached="$(ssh -o ConnectTimeout=20 "root@$SERVER" "$remote")"; then
-      if [ "$reached" = "401 404" ]; then
-        say "Done. The server reaches Switchyard, which asks it for a key, and reaches nothing else on this Mac."
+      if [ "$reached" = "401 401" ]; then
+        say "Done. The server reaches Switchyard, which asks it for a key."
         done_it=yes
       else
-        say "The rule is in, but the server's check answered '$reached', not '401 404'."
+        say "The rule is in, but the server's check answered '$reached', not '401 401'."
       fi
     else
       say "That did not work. What ssh said is above."
@@ -257,3 +287,9 @@ say "  Stop        cd $ROOT && docker compose down (the ledger is kept; add -v t
 say ""
 say "To keep it running, turn on starting Docker Desktop when you sign in (Docker Desktop, Settings, General)."
 say "A MacBook sleeps when its lid is closed; Ensemble uses its backup model until it wakes."
+if [ "$OLLAMA_OK" = no ]; then
+  say ""
+  say "Note: the check above did not get through, so calls through Switchyard will fail until it does."
+  say "If Ollama is out of usage, give Switchyard a fallback: run this again with --anthropic-key. If a key"
+  say "was refused, run this again with --ollama-key or --anthropic-key. Then: bash $ROOT/deploy/mac/check.sh"
+fi
