@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "10s",
   "time": {
     "from": "now-30m",
@@ -86,21 +86,8 @@
       "gridPos": {
         "x": 6,
         "y": 1,
-        "w": [
-          {
-            "color": "green",
-            "value": null
-          },
-          {
-            "color": "orange",
-            "value": 0.001
-          },
-          {
-            "color": "red",
-            "value": 0.01
-          }
-        ],
-        "h": 2
+        "w": 6,
+        "h": 4
       },
       "fieldConfig": {
         "defaults": {
@@ -111,9 +98,18 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.001
+              },
+              {
+                "color": "red",
+                "value": 0.01
               }
             ]
-          }
+          },
+          "decimals": 2
         },
         "overrides": []
       },
@@ -148,20 +144,7 @@
       "gridPos": {
         "x": 12,
         "y": 1,
-        "w": [
-          {
-            "color": "green",
-            "value": null
-          },
-          {
-            "color": "orange",
-            "value": 0.03
-          },
-          {
-            "color": "red",
-            "value": 0.05
-          }
-        ],
+        "w": 6,
         "h": 4
       },
       "fieldConfig": {
@@ -173,6 +156,14 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.03
+              },
+              {
+                "color": "red",
+                "value": 0.05
               }
             ]
           }
@@ -210,16 +201,7 @@
       "gridPos": {
         "x": 18,
         "y": 1,
-        "w": [
-          {
-            "color": "green",
-            "value": null
-          },
-          {
-            "color": "red",
-            "value": 1
-          }
-        ],
+        "w": 6,
         "h": 4
       },
       "fieldConfig": {
@@ -231,6 +213,10 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
               }
             ]
           }
@@ -671,7 +657,7 @@
     },
     {
       "type": "row",
-      "title": "Spend and tokens",
+      "title": "By task (X-Switchyard-Task, such as an agent's role and artifact)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -684,7 +670,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Spend rate by model (USD per hour)",
+      "title": "Requests by task",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -692,6 +678,211 @@
       "gridPos": {
         "x": 0,
         "y": 39,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (task) (rate(switchyard_task_requests_total[5m]))",
+          "legendFormat": "{{task}}",
+          "refId": "A"
+        }
+      ],
+      "id": 16
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 latency by task",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 39,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, task) (rate(switchyard_task_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{task}}",
+          "refId": "A"
+        }
+      ],
+      "id": 17
+    },
+    {
+      "type": "timeseries",
+      "title": "Spend by task, last 24 hours (USD)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (task) (increase(switchyard_task_cost_usd_total[24h]))",
+          "legendFormat": "{{task}}",
+          "refId": "A"
+        }
+      ],
+      "id": 18
+    },
+    {
+      "type": "timeseries",
+      "title": "Tokens per second by task",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 47,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 40,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (task) (rate(switchyard_task_tokens_total[5m]))",
+          "legendFormat": "{{task}}",
+          "refId": "A"
+        }
+      ],
+      "id": 19
+    },
+    {
+      "type": "row",
+      "title": "Spend and tokens",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 55,
+        "w": 24,
+        "h": 1
+      },
+      "panels": [],
+      "id": 20
+    },
+    {
+      "type": "timeseries",
+      "title": "Spend rate by model (USD per hour)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -726,7 +917,7 @@
           "refId": "A"
         }
       ],
-      "id": 16
+      "id": 21
     },
     {
       "type": "timeseries",
@@ -737,7 +928,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 39,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -772,18 +963,18 @@
           "refId": "A"
         }
       ],
-      "id": 17
+      "id": 22
     },
     {
       "type": "timeseries",
-      "title": "Ledger queue and cache hits",
+      "title": "Ledger queue, cache hits and samples kept",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "x": 0,
-        "y": 47,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -825,9 +1016,18 @@
           "expr": "sum(rate(switchyard_cache_hits_total[1m]))",
           "legendFormat": "cache hits per second",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(switchyard_samples_kept_total[5m]))",
+          "legendFormat": "samples kept per second",
+          "refId": "C"
         }
       ],
-      "id": 18
+      "id": 23
     },
     {
       "type": "timeseries",
@@ -838,7 +1038,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 47,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -882,7 +1082,7 @@
           "refId": "B"
         }
       ],
-      "id": 19
+      "id": 24
     }
   ],
   "templating": {
