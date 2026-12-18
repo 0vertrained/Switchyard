@@ -52,14 +52,23 @@ services:
       fake-b: {condition: service_healthy}
       otel-collector: {condition: service_started}
     environment:
-      SWITCHYARD_CONFIG_PATH: /app/config/compose.yaml
+      # compose.yaml fronts the two fake providers; ensemble.yaml fronts Ollama Cloud.
+      SWITCHYARD_CONFIG_PATH: /app/config/${SWITCHYARD_CONFIG:-compose.yaml}
       SWITCHYARD_DATABASE_URL: postgresql://switchyard:switchyard-local-only@postgres:5432/switchyard
       SWITCHYARD_ADMIN_TOKEN: ${SWITCHYARD_ADMIN_TOKEN:-local-admin-token}
       SWITCHYARD_PROMPT_HASH_KEY: ${SWITCHYARD_PROMPT_HASH_KEY:-local-only-hash-key}
       SWITCHYARD_REPLICA_ID: gateway-1
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_SERVICE_NAME: switchyard-gateway
-    ports: ["127.0.0.1:8080:8080"]
+      # Provider keys, passed through from where compose runs. Unset ones stay empty.
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # Bound to this machine only. On a machine in a Tailscale network, set SWITCHYARD_BIND to
+    # its Tailscale address so other devices on that network, and nothing else, can reach it.
+    ports: ["${SWITCHYARD_BIND:-127.0.0.1}:8080:8080"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["request-logs:/data/request-logs"]
 
   otel-collector:

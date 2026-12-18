@@ -55,5 +55,6 @@ fake-b: ## Run fake provider B on :9002 without Docker
 		uv run switchyard-fake-provider
 
 run: ## Run the gateway without Docker (in-memory store; start fake-a and fake-b first)
-	SWITCHYARD_CONFIG_PATH=config/local.yaml SWITCHYARD_ADMIN_TOKEN=local-admin-token \
+	SWITCHYARD_CONFIG_PATH=$${SWITCHYARD_CONFIG_PATH:-config/local.yaml} \
+		SWITCHYARD_ADMIN_TOKEN=$${SWITCHYARD_ADMIN_TOKEN:-local-admin-token} \
 		SWITCHYARD_HOST=127.0.0.1 uv run switchyard-gateway

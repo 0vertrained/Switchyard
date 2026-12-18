@@ -1,0 +1,37 @@
+# Routing config for running Ensemble's model calls through Switchyard, in front of
+# Ollama Cloud, the service Ensemble uses by default.
+#
+#   SWITCHYARD_CONFIG=ensemble.yaml OLLAMA_API_KEY=... docker compose up -d
+#
+# Then add Switchyard in Ensemble's Settings and choose the model switchyard/ensemble.
+# docs/ensemble.md has the whole setup.
+#
+# Timeouts are long on purpose. A model that reasons can take minutes before its first
+# word on a big prompt, and Ensemble itself waits up to 10 minutes of silence and 30 in all.
+#
+# Prices: Ollama bills per token. Put the rates from your Ollama plan here; until then the
+# ledger counts tokens but records $0, and daily budgets in dollars cannot bite.
+
+providers:
+  ollama-cloud:
+    kind: openai
+    base_url: https://ollama.com/v1
+    api_key_env: OLLAMA_API_KEY
+    timeouts: {connect: 5, first_token: 600, total: 1800}
+    max_retries: 1
+  # An Ollama on your own machine, as seen from inside the gateway's container.
+  ollama-local:
+    kind: openai
+    base_url: http://host.docker.internal:11434/v1
+    timeouts: {connect: 2, first_token: 600, total: 1800}
+    max_retries: 0
+
+routes:
+  # Ensemble's team: the model it uses unless told otherwise, on Ollama Cloud. To give it a
+  # backup, add a second target, such as a model on OpenRouter (see config/example.yaml).
+  ensemble:
+    targets:
+      - {provider: ollama-cloud, model: "gemma4:31b"}
+
+pricing:
+  "ollama-cloud/gemma4:31b": {input_per_mtok: 0, output_per_mtok: 0}
