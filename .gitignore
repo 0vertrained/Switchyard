@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Local data written by the gateway and the drills
+data/
+request-logs/
+*.parquet
+drill-report*.json
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+config/local.override.yaml
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store

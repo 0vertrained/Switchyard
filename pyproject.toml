@@ -1,0 +1,53 @@
+[project]
+name = "switchyard"
+version = "0.1.0"
+description = "An LLM gateway that learns which model each request needs"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "switchyard-gateway",
+    "switchyard-fake-provider",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+switchyard-gateway = { workspace = true }
+switchyard-fake-provider = { workspace = true }
+
+[tool.uv.workspace]
+members = ["gateway", "tools/fake_provider"]
+
+[dependency-groups]
+dev = [
+    "openai>=1.60",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+]
+load = [
+    "locust>=2.32",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["gateway/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "postgres: needs a PostgreSQL database in SWITCHYARD_TEST_DATABASE_URL",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = [
+    "S101",  # assert is how pytest checks things
+]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S105", "S106"]
