@@ -1,0 +1,35 @@
+# Routing config for the Docker Compose stack: the gateway and two fake providers.
+# `docker compose up` starts everything; see docs/local-stack.md.
+#
+# The prices below are made up for the fake models, so the cost ledger has numbers
+# to add up. They are not any real provider's prices.
+
+providers:
+  fake-a:
+    kind: openai
+    base_url: http://fake-a:9000/v1
+    timeouts: {connect: 1, first_token: 2, total: 10}
+    max_retries: 1
+  fake-b:
+    kind: openai
+    base_url: http://fake-b:9000/v1
+    timeouts: {connect: 1, first_token: 2, total: 10}
+    max_retries: 1
+
+routes:
+  # Callers send "model": "default". fake-a answers; fake-b takes over if fake-a fails.
+  default:
+    targets:
+      - {provider: fake-a, model: fake-small}
+      - {provider: fake-b, model: fake-small}
+  backup:
+    targets:
+      - {provider: fake-b, model: fake-small}
+
+pricing:
+  fake-a/fake-small: {input_per_mtok: 0.50, output_per_mtok: 1.50}
+  fake-b/fake-small: {input_per_mtok: 0.40, output_per_mtok: 1.20}
+
+breaker:
+  failure_threshold: 5
+  cooldown_seconds: 10

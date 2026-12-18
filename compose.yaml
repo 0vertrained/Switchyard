@@ -1,0 +1,98 @@
+# The local stack: the gateway, Postgres, two fake providers, and the observability
+# pieces (OpenTelemetry Collector, Jaeger, Prometheus, Grafana).
+#
+#   docker compose up -d --build      start everything
+#   make drill                        run the Phase 1 failure drill against it
+#
+# Every port is bound to 127.0.0.1. The passwords and tokens here are for a laptop only.
+
+name: switchyard
+
+x-fake-provider: &fake-provider
+  build:
+    context: .
+    dockerfile: tools/fake_provider/Dockerfile
+  image: switchyard-fake-provider:dev
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: switchyard
+      POSTGRES_PASSWORD: switchyard-local-only
+      POSTGRES_DB: switchyard
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U switchyard -d switchyard"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  fake-a:
+    <<: *fake-provider
+    environment: {FAKE_PROVIDER_NAME: fake-a}
+    ports: ["127.0.0.1:9001:9000"]
+
+  fake-b:
+    <<: *fake-provider
+    environment: {FAKE_PROVIDER_NAME: fake-b}
+    ports: ["127.0.0.1:9002:9000"]
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    image: switchyard-gateway:dev
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      fake-a: {condition: service_healthy}
+      fake-b: {condition: service_healthy}
+      otel-collector: {condition: service_started}
+    environment:
+      SWITCHYARD_CONFIG_PATH: /app/config/compose.yaml
+      SWITCHYARD_DATABASE_URL: postgresql://switchyard:switchyard-local-only@postgres:5432/switchyard
+      SWITCHYARD_ADMIN_TOKEN: ${SWITCHYARD_ADMIN_TOKEN:-local-admin-token}
+      SWITCHYARD_PROMPT_HASH_KEY: ${SWITCHYARD_PROMPT_HASH_KEY:-local-only-hash-key}
+      SWITCHYARD_REPLICA_ID: gateway-1
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: switchyard-gateway
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["request-logs:/data/request-logs"]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./deploy/local/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["127.0.0.1:16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes: ["./deploy/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-switchyard-local-only}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: light
+    volumes:
+      - ./deploy/local/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/local/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+
+volumes:
+  postgres-data:
+  request-logs:

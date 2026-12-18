@@ -1,0 +1,35 @@
+# Routing config for running the gateway on your machine against two fake providers.
+# Start them with `make fakes` (ports 9001 and 9002), then `make run`.
+#
+# The prices below are made up for the fake models, so the cost ledger has numbers
+# to add up. They are not any real provider's prices.
+
+providers:
+  fake-a:
+    kind: openai
+    base_url: http://127.0.0.1:9001/v1
+    timeouts: {connect: 1, first_token: 2, total: 10}
+    max_retries: 1
+  fake-b:
+    kind: openai
+    base_url: http://127.0.0.1:9002/v1
+    timeouts: {connect: 1, first_token: 2, total: 10}
+    max_retries: 1
+
+routes:
+  # Callers send "model": "default". fake-a answers; fake-b takes over if fake-a fails.
+  default:
+    targets:
+      - {provider: fake-a, model: fake-small}
+      - {provider: fake-b, model: fake-small}
+  backup:
+    targets:
+      - {provider: fake-b, model: fake-small}
+
+pricing:
+  fake-a/fake-small: {input_per_mtok: 0.50, output_per_mtok: 1.50}
+  fake-b/fake-small: {input_per_mtok: 0.40, output_per_mtok: 1.20}
+
+breaker:
+  failure_threshold: 5
+  cooldown_seconds: 10

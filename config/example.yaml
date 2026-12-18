@@ -1,0 +1,57 @@
+# An example routing config for real providers. Copy it, fill in the model ids you use,
+# and point SWITCHYARD_CONFIG_PATH at your copy.
+#
+# Keys: each provider names the environment variable that holds its API key. Keys never
+# go in this file. In Kubernetes those variables come from Secret Manager.
+#
+# Prices: copy current per-million-token prices from each provider's pricing page.
+# The zeros below are placeholders, so a model with no real price costs $0 in the ledger.
+# Model ids in angle brackets are placeholders too.
+
+providers:
+  openai:
+    kind: openai
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    timeouts: {connect: 2, first_token: 20, total: 300}
+    max_retries: 1
+  anthropic:
+    kind: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    timeouts: {connect: 2, first_token: 30, total: 300}
+    max_retries: 1
+  openrouter:
+    kind: openai
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+  # The self-hosted tier (Phase 7): vLLM on a home GPU, reached over Tailscale.
+  vllm:
+    kind: openai
+    base_url: http://gpu-box.tailnet-name.ts.net:8000/v1
+    api_key_env: VLLM_API_KEY
+    timeouts: {connect: 2, first_token: 10, total: 120}
+    max_retries: 0
+
+routes:
+  # A cheap model first, a stronger one from another provider as the fallback.
+  default:
+    targets:
+      - {provider: openai, model: "<small model id>"}
+      - {provider: anthropic, model: "<small model id>"}
+  # For requests that need the strongest model you pay for.
+  strong:
+    targets:
+      - {provider: anthropic, model: "<large model id>"}
+      - {provider: openai, model: "<large model id>"}
+
+pricing:
+  # US dollars per million tokens, keyed provider/model.
+  "openai/<small model id>": {input_per_mtok: 0, output_per_mtok: 0}
+  "anthropic/<small model id>": {input_per_mtok: 0, output_per_mtok: 0}
+  "anthropic/<large model id>": {input_per_mtok: 0, output_per_mtok: 0}
+  "openai/<large model id>": {input_per_mtok: 0, output_per_mtok: 0}
+
+breaker:
+  failure_threshold: 5
+  cooldown_seconds: 30

@@ -1,0 +1,36 @@
+# Receives traces from the gateway over OTLP and passes them to Jaeger.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  # Drop HTTP header attributes, in case an instrumentation ever records them,
+  # so API keys can never reach the trace store.
+  attributes/strip-headers:
+    actions:
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.x-api-key
+        action: delete
+
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+    # Batching happens in the exporter's queue (the batch processor is deprecated).
+    sending_queue:
+      enabled: true
+      batch:
+        enabled: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [attributes/strip-headers]
+      exporters: [otlp_grpc/jaeger]
