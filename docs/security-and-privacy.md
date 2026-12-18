@@ -32,14 +32,18 @@ in the project plan.
 |---|---|---|
 | Ledger (PostgreSQL) and request log (Parquet) | Key id, team, task tag, route, provider, model, tokens, cost, timings, outcome | Prompt or response text |
 | Prompt identity | A keyed hash (HMAC-SHA-256 with `SWITCHYARD_PROMPT_HASH_KEY`), so repeated prompts can be counted but a guessed prompt cannot be confirmed | The prompt |
-| Sensitive keys (`sensitive: true`) | Metadata only | Prompt hash, cached responses |
+| Content samples, for keys with `sample_rate` above 0 | That share of successful requests' messages and answers, redacted, for 30 days, in PostgreSQL only | Anything from a sensitive key; anything unredacted; anything in the Parquet logs |
+| Sensitive keys (`sensitive: true`) | Metadata only | Prompt hash, cached responses, samples |
 | Metrics | Route, provider, model, outcome, reason | Key ids, teams, request ids |
 | Traces | Request and upstream-call spans | Request bodies; the collector deletes any authorization header attributes |
 
 For keys with `redact: true`, email addresses, phone numbers, US Social Security numbers
-and card-like numbers are masked before the request leaves the gateway. This is a
-regular-expression pass for common identifiers, not a full PII detector; content kept
-for evaluation in later phases goes through a proper one (Presidio) first.
+and card-like numbers are masked before the request leaves the gateway, and the same
+masking runs on every sample before it is stored. This is a regular-expression pass for
+common identifiers, not a full PII detector: the eval engine (Phase 3) runs a proper one
+(Presidio) before any sample is shown to a judge. Samples can only be read through the
+admin API, a key's samples can be deleted at once (`DELETE /admin/samples?key_id=`), and
+that deletion is written to the audit log.
 
 ## Supply chain and runtime
 
@@ -58,4 +62,5 @@ for evaluation in later phases goes through a proper one (Presidio) first.
 - Rotating provider keys without a restart.
 - A per-provider concurrency cap, so a hanging provider cannot take most of the
   gateway's in-flight slots.
-- Proper PII detection for content kept for evaluation (Phase 3).
+- Proper PII detection for samples (Phase 3), and samples in a separate, restricted
+  BigQuery dataset rather than the main database (Phase 4).

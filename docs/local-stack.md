@@ -26,14 +26,37 @@ curl -s -X POST localhost:8080/admin/keys -H "$ADMIN" -H 'Content-Type: applicat
        "allowed_models": ["default", "backup"], "redact": true}'
 
 curl -s localhost:8080/admin/keys -H "$ADMIN"                       # list
+curl -s -X PATCH localhost:8080/admin/keys/<key_id> -H "$ADMIN" \
+  -H 'Content-Type: application/json' -d '{"rpm": 120, "daily_budget_usd": null}'  # change limits
 curl -s -X POST localhost:8080/admin/keys/<key_id>/revoke -H "$ADMIN" # revoke
 curl -s localhost:8080/admin/audit -H "$ADMIN"                      # who changed what
 ```
 
+A key's `allowed_models`, `rpm`, `daily_budget_usd` (`null` removes it), `sample_rate` and
+`redact` can change after it is made, and each change is written to the audit log. Its
+name, team and whether it is sensitive cannot: revoke it and make another.
+
 Key options: `allowed_models` takes routes, `provider/model` names and wildcards such as
 `fake-b/*`. `sensitive: true` turns off the response cache and the prompt hash for that
 key. `redact: true` masks email addresses, phone numbers, US Social Security numbers and
-card-like numbers before a request leaves the gateway.
+card-like numbers before a request leaves the gateway. `sample_rate` (0 to 1) keeps that
+share of the key's requests' content, redacted, for 30 days, for evaluation; it is 0
+unless set, and a sensitive key cannot have it. [ensemble.md](ensemble.md#samples) has more.
+
+## Spend by task and by session
+
+Tag requests with `X-Switchyard-Task` (what the request is for) and
+`X-Switchyard-Session` (the run, conversation or job it belongs to):
+
+```bash
+curl -s localhost:8080/admin/ledger/summary -H "$ADMIN"                 # today, by provider and model
+curl -s localhost:8080/admin/ledger/tasks -H "$ADMIN"                   # today, by task
+curl -s localhost:8080/admin/ledger/sessions -H "$ADMIN"                # today's sessions, newest first
+curl -s localhost:8080/admin/ledger/sessions/run:42 -H "$ADMIN"         # one session, by task and model
+```
+
+Each takes `day=YYYY-MM-DD`, and all but the last take `key_id` (more than once for
+several keys). Tokens and cost count what providers billed, so cache hits are left out.
 
 ## Requests
 
@@ -126,4 +149,12 @@ The gateway reads `SWITCHYARD_*` environment variables (see `config.py` for all 
 | `SWITCHYARD_MAX_REQUEST_BYTES` | 1000000 | largest request body |
 | `SWITCHYARD_DEGRADED_GRACE_SECONDS` | 600 | how long cached keys work without the database |
 | `SWITCHYARD_KEEPALIVE_SECONDS` | 75 | idle keep-alive; keep it above your load balancer's |
+| `SWITCHYARD_SAMPLE_RETENTION_DAYS` | 30 | how long kept samples last |
+| `SWITCHYARD_SAMPLE_MAX_CHARS` | 200000 | the most characters kept of a request's messages, or of its answer |
+| `SWITCHYARD_TASK_LABEL_LIMIT` | 50 | task tags that get their own metric series; later ones count as `other` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none (tracing off) | where to send traces |
+
+`docker compose` also reads three of its own: `SWITCHYARD_CONFIG` picks a file in
+`config/` (`compose.yaml` by default, `ensemble.yaml` for Ollama Cloud), `SWITCHYARD_BIND`
+picks the address the gateway's port is bound to (`127.0.0.1` by default), and provider
+keys such as `OLLAMA_API_KEY` and `OPENROUTER_API_KEY` are passed through to the gateway.

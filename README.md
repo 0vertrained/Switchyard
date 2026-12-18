@@ -8,12 +8,14 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phase 1 of 8 is done.** The gateway runs, fails over, enforces limits and
-budgets, and keeps a ledger that matches provider usage exactly under a failure drill.
+**Status: Phases 1 and 2 of 8 are done.** The gateway runs, fails over, enforces limits
+and budgets, and keeps a ledger that matches provider usage exactly under a failure drill.
+[Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, now sends its
+model calls through it, each one tagged with the agent role and run it is for.
 Evaluations, the warehouse, the learned router, Kubernetes and the self-hosted tier
 come next (see [Roadmap](#roadmap)).
 
-## What Phase 1 does
+## What it does
 
 - **One API for every provider.** `POST /v1/chat/completions`, streaming and not,
   in OpenAI's format. Adapters cover any OpenAI-compatible API (OpenAI, OpenRouter,
@@ -35,12 +37,19 @@ come next (see [Roadmap](#roadmap)).
   through a database outage for a grace period, caps request size and concurrency,
   masks emails, phone numbers and similar identifiers for keys that ask for it, and keeps
   an append-only audit log enforced by the database.
+- **An account by task and session.** Clients can tag a request with what it is for
+  (`X-Switchyard-Task`) and the session it belongs to (`X-Switchyard-Session`), such as an
+  agent's role and run. The ledger, the dashboards and the admin API then show cost,
+  tokens and latency per task and per session.
+- **Samples for evaluation, only by opt-in.** A key can keep a share of its requests'
+  content, redacted and deleted after 30 days, for the eval engine to grade. Sensitive
+  keys never can.
 
-## Architecture (Phase 1)
+## Architecture
 
 ```mermaid
 flowchart LR
-    client["Client apps<br/>(any OpenAI SDK)"] -->|/v1/chat/completions| auth
+    client["Client apps: any OpenAI SDK,<br/>Ensemble's agents"] -->|"/v1/chat/completions<br/>+ task and session tags"| auth
 
     subgraph gateway["Gateway (FastAPI, one process per replica)"]
         auth["Key check<br/>cached, fails closed"] --> admit["Rate limit<br/>daily budget"]
@@ -50,7 +59,7 @@ flowchart LR
 
     attempt --> pa["Provider A"]
     attempt --> pb["Provider B"]
-    gateway -->|"batched every 1 s"| pg[("PostgreSQL<br/>keys, ledger, audit")]
+    gateway -->|"batched every 1 s"| pg[("PostgreSQL<br/>keys, ledger, audit,<br/>opt-in samples")]
     gateway -->|"every 60 s"| parquet[["Parquet request logs<br/>date= / hour="]]
     gateway -->|OTLP| otel["OTel Collector"] --> jaeger["Jaeger"]
     prometheus["Prometheus"] -->|"scrape /metrics"| gateway
@@ -86,7 +95,8 @@ curl -s localhost:8080/v1/chat/completions \
 Any OpenAI SDK works by pointing its base URL at `http://localhost:8080/v1` (the tests
 run the official Python SDK against the gateway). The
 response headers say what happened: `X-Switchyard-Provider`, `-Model`, `-Fallbacks`,
-`-Cache`, `-Cost-Usd`, `-Request-Id` and `-Policy-Version`.
+`-Cache`, `-Cost-Usd`, `-Request-Id` and `-Policy-Version`. Add `X-Switchyard-Task` and
+`X-Switchyard-Session` headers to see your own traffic by task and by session.
 
 Dashboards: Grafana at <http://localhost:3000>, Jaeger at <http://localhost:16686>,
 Prometheus at <http://localhost:9090>. [docs/local-stack.md](docs/local-stack.md) covers
@@ -122,9 +132,16 @@ Two bugs the drill caught before they shipped:
   could reuse a connection the server was closing and see a disconnect. The gateway now
   keeps idle connections for 75 s, longer than clients and load balancers.
 
+Phase 2 ran Ensemble's own tools proof through the gateway: a whole team run, with a
+stand-in model playing every role and its first service taken down part-way through.
+The run succeeded without switching models itself, 9 of its 11 calls fell back to the
+backup service, and the gateway's ledger matched the run's own log exactly: 11 calls,
+18,936 tokens in and 1,250 out, under 8 roles. See [docs/ensemble.md](docs/ensemble.md).
+
 ## Docs
 
 - [Local stack](docs/local-stack.md): running it, keys, breaking the fake providers, settings
+- [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, the rehearsal
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
@@ -138,9 +155,9 @@ gateway/              the gateway service (Python, FastAPI)
     providers/        OpenAI-compatible and Anthropic adapters
     store/            PostgreSQL and in-memory stores, schema
     breaker.py limits.py keycache.py ledger.py requestlog.py telemetry.py admin.py
-  tests/              93 tests: units, API end to end, OpenAI SDK, Anthropic adapter, PostgreSQL
+  tests/              108 tests: units, API end to end, OpenAI SDK, Anthropic, sessions, PostgreSQL
 tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down on cue
-config/               routing configs: local, Compose, and an example for real providers
+config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
 scripts/              failure drill and Locust load test
 docs/                 architecture decisions, local stack guide, results
@@ -151,8 +168,8 @@ docs/                 architecture decisions, local stack guide, results
 | Phase | What | Status |
 |---|---|---|
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
-| 2 | Real workloads through the gateway (Ensemble, an agent harness) | Next |
-| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Planned |
+| 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
+| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Next |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Planned |
 | 5 | Learned router with shadow mode and canary rollout | Planned |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
@@ -163,8 +180,8 @@ docs/                 architecture decisions, local stack guide, results
 
 ```bash
 make sync      # install
-make test      # 87 tests, no database needed
-make test-db   # all 93, including PostgreSQL, against the Compose database
+make test      # 98 tests, no database needed
+make test-db   # all 108, including PostgreSQL, against the Compose database
 make lint
 ```
 
