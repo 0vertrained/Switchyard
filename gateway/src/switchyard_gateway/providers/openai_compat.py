@@ -30,14 +30,17 @@ class _OpenAIStream:
         response: httpx.Response,
         client_wants_usage: bool,
         deadline: float,
+        capture: bool = False,
     ):
         self._response = response
         self._lines = response.aiter_lines()
         self._client_wants_usage = client_wants_usage
         self._deadline = deadline
+        self._capture = capture
         self.first_chunks: list[bytes] = []
         self.usage: Usage | None = None
         self.output_chars = 0
+        self.captured: list[str] = []
         self._done = False
 
     def _frame(self, line: str) -> bytes | None:
@@ -64,6 +67,8 @@ class _OpenAIStream:
             content = (choice.get("delta") or {}).get("content")
             if isinstance(content, str):
                 self.output_chars += len(content)
+                if self._capture:
+                    self.captured.append(content)
         if not choices and usage is not None and not self._client_wants_usage:
             return None
         return f"data: {data}\n\n".encode()
@@ -146,7 +151,7 @@ class OpenAICompatProvider:
         return data, usage
 
     async def open_stream(
-        self, body: dict[str, Any], model: str, client_wants_usage: bool
+        self, body: dict[str, Any], model: str, client_wants_usage: bool, capture: bool = False
     ) -> _OpenAIStream:
         timeouts = self.config.timeouts
         request = self._client.build_request(
@@ -161,7 +166,7 @@ class OpenAICompatProvider:
             request,
             timeouts.connect + timeouts.first_token,
             lambda response: _OpenAIStream(
-                response, client_wants_usage, time.monotonic() + timeouts.total
+                response, client_wants_usage, time.monotonic() + timeouts.total, capture
             ),
         )
 

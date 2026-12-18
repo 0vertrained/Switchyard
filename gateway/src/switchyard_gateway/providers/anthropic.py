@@ -123,8 +123,15 @@ def from_anthropic(data: dict[str, Any], model: str) -> tuple[dict[str, Any], Us
 
 class _AnthropicStream:
     def __init__(
-        self, response: httpx.Response, model: str, client_wants_usage: bool, deadline: float
+        self,
+        response: httpx.Response,
+        model: str,
+        client_wants_usage: bool,
+        deadline: float,
+        capture: bool = False,
     ):
+        self._capture = capture
+        self.captured: list[str] = []
         self._response = response
         self._lines = response.aiter_lines()
         self._model = model
@@ -173,6 +180,8 @@ class _AnthropicStream:
             if delta.get("type") == "text_delta":
                 text = delta.get("text", "")
                 self.output_chars += len(text)
+                if self._capture:
+                    self.captured.append(text)
                 return [self._chunk({"content": text})]
             return []
         if kind == "message_delta":
@@ -270,7 +279,7 @@ class AnthropicProvider:
         return from_anthropic(data, model)
 
     async def open_stream(
-        self, body: dict[str, Any], model: str, client_wants_usage: bool
+        self, body: dict[str, Any], model: str, client_wants_usage: bool, capture: bool = False
     ) -> _AnthropicStream:
         timeouts = self.config.timeouts
         payload = to_anthropic(body, model, stream=True)
@@ -286,7 +295,7 @@ class AnthropicProvider:
             request,
             timeouts.connect + timeouts.first_token,
             lambda response: _AnthropicStream(
-                response, model, client_wants_usage, time.monotonic() + timeouts.total
+                response, model, client_wants_usage, time.monotonic() + timeouts.total, capture
             ),
         )
 

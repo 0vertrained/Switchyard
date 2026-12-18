@@ -87,11 +87,14 @@ class UpstreamStream(Protocol):
 
     ``first_chunks`` are SSE frames read while waiting for the first token. ``rest()``
     yields the remaining frames. ``usage`` is filled in by the time ``rest()`` ends.
+    ``captured`` holds the answer's text, but only when the stream was opened with capture
+    on, for a request whose content is being sampled.
     """
 
     first_chunks: list[bytes]
     usage: Usage | None
     output_chars: int
+    captured: list[str]
 
     def rest(self) -> AsyncIterator[bytes]: ...
 
@@ -105,7 +108,7 @@ class Provider(Protocol):
     async def complete(self, body: dict[str, Any], model: str) -> tuple[dict[str, Any], Usage]: ...
 
     async def open_stream(
-        self, body: dict[str, Any], model: str, client_wants_usage: bool
+        self, body: dict[str, Any], model: str, client_wants_usage: bool, capture: bool = False
     ) -> UpstreamStream: ...
 
     async def aclose(self) -> None: ...
