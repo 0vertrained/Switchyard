@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to commit SHAs, with the release tag in a comment.
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: switchyard
+          POSTGRES_PASSWORD: switchyard-ci-only
+          POSTGRES_DB: switchyard_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U switchyard"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      SWITCHYARD_TEST_DATABASE_URL: postgresql://switchyard:switchyard-ci-only@127.0.0.1:5432/switchyard_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+
+  # Builds the images and runs the Phase 1 failure drill against the Compose stack:
+  # rate limits, failover during an outage, and the ledger against provider usage.
+  drill:
+    runs-on: ubuntu-24.04
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Start the stack
+        run: docker compose up -d --build --wait gateway
+      - name: Failure drill
+        run: >-
+          uv run python scripts/drill.py --rps 30 --duration 30
+          --report drill-report.json
+      - name: Hang drill
+        run: >-
+          uv run python scripts/drill.py --rps 30 --duration 30 --outage hang
+          --report drill-report-hang.json
+      - name: Gateway logs
+        if: failure()
+        run: docker compose logs gateway fake-a fake-b postgres
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: drill-reports
+          path: drill-report*.json
+          if-no-files-found: ignore
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
