@@ -9,10 +9,15 @@
 # Timeouts are long on purpose. A model that reasons can take minutes before its first
 # word on a big prompt, and Ensemble itself waits up to 10 minutes of silence and 30 in all.
 #
-# Prices: Ollama bills per token, at the rates on ollama.com/pricing. These were read there on
-# December 18, 2026. Ollama charges less for cached input ($0.05 per million for gemma4), which
-# this config has no field for, so the ledger errs a little high, never low. Check the page
-# again when a rate looks wrong, and rebuild (docker compose up -d --build) after a change.
+# When Ollama cannot answer (a usage limit, an outage), the route falls back to Claude Haiku 5.5
+# through Anthropic's API, if ANTHROPIC_API_KEY is set (deploy/mac/setup.sh --anthropic-key asks for
+# it). The breaker then leaves Ollama alone for a while, and calls go back to it once it answers.
+#
+# Prices are per million tokens, as published on December 18, 2026: Ollama's on ollama.com/pricing,
+# Anthropic's on platform.claude.com/docs/en/about-claude/pricing. Both charge less for cached input,
+# which this config has no field for, so the ledger errs a little high there. Claude Haiku 5.5 costs
+# more for a prompt over 100,000 tokens ($0.50 in, $2.50 out); Ensemble's prompts are far shorter.
+# Check the pages when a rate looks wrong, and rebuild (docker compose up -d --build) after a change.
 
 providers:
   ollama-cloud:
@@ -21,6 +26,14 @@ providers:
     api_key_env: OLLAMA_API_KEY
     timeouts: {connect: 5, first_token: 600, total: 1800}
     max_retries: 1
+  anthropic:
+    kind: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    timeouts: {connect: 5, first_token: 600, total: 1800}
+    max_retries: 1
+    # Ensemble names no answer length, and Anthropic needs one: enough for a whole change set.
+    max_output_tokens: 32000
   # An Ollama on your own machine, as seen from inside the gateway's container.
   ollama-local:
     kind: openai
@@ -29,11 +42,14 @@ providers:
     max_retries: 0
 
 routes:
-  # Ensemble's team: the model it uses unless told otherwise, on Ollama Cloud. To give it a
-  # backup, add a second target, such as a model on OpenRouter (see config/example.yaml).
+  # Ensemble's team: the model it uses unless told otherwise, on Ollama Cloud, then Claude Haiku
+  # 5.5. For harder work, claude-sonnet-5-5 ($2 in, $10 out) is the next step up.
   ensemble:
     targets:
       - {provider: ollama-cloud, model: "gemma4:31b"}
+      - {provider: anthropic, model: claude-haiku-5-5}
 
 pricing:
   "ollama-cloud/gemma4:31b": {input_per_mtok: 0.14, output_per_mtok: 0.40}
+  "anthropic/claude-haiku-5-5": {input_per_mtok: 0.10, output_per_mtok: 0.50}
+  "anthropic/claude-sonnet-5-5": {input_per_mtok: 2.00, output_per_mtok: 10.00}
