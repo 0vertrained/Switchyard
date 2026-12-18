@@ -12,7 +12,7 @@ from pathlib import Path
 import asyncpg
 import pytest
 from switchyard_gateway import keys as keylib
-from switchyard_gateway.records import RequestRecord, utcnow
+from switchyard_gateway.records import RequestRecord, Sample, utcnow
 from switchyard_gateway.store.postgres import PostgresStore
 
 from .conftest import ADMIN, running_env
@@ -160,3 +160,125 @@ async def test_gateway_on_postgres(tmp_path: Path) -> None:
         assert summary["totals"]["output_tokens"] == usage["completion_tokens"]
         audit = (await env.client.get("/admin/audit", headers=ADMIN)).json()["data"]
         assert [e["action"] for e in audit] == ["key.create"]
+
+
+async def test_schema_adds_new_columns_to_an_older_database() -> None:
+    """A database made before sessions and samples existed gains them at startup."""
+    assert DSN is not None
+    await _wipe()
+    conn = await asyncpg.connect(DSN)
+    try:
+        await conn.execute(
+            "CREATE TABLE api_keys (key_id text PRIMARY KEY, name text NOT NULL, "
+            "team text NOT NULL, salt text NOT NULL, secret_hash text NOT NULL, "
+            "allowed_models text[] NOT NULL, "
+            "rpm integer NOT NULL, daily_budget_usd numeric(14, 6), sensitive boolean NOT NULL, "
+            "redact boolean NOT NULL, created_at timestamptz NOT NULL, revoked_at timestamptz);"
+            # The requests table as Phase 1 made it, without the session column.
+            "CREATE TABLE requests (request_id text PRIMARY KEY, ts timestamptz NOT NULL, "
+            "day date NOT NULL, key_id text NOT NULL, team text NOT NULL, task text NOT NULL, "
+            "route text NOT NULL, provider text NOT NULL, model text NOT NULL, "
+            "status integer NOT NULL, outcome text NOT NULL, stream boolean NOT NULL, "
+            "input_tokens integer NOT NULL, output_tokens integer NOT NULL, "
+            "usage_estimated boolean NOT NULL, cost_usd numeric(16, 8) NOT NULL, "
+            "latency_ms double precision NOT NULL, ttft_ms double precision, "
+            "upstream_ms double precision, overhead_ms double precision, "
+            "cache_hit boolean NOT NULL, fallbacks integer NOT NULL, "
+            "policy_version text NOT NULL, prompt_hash text NOT NULL, error_type text, "
+            "replica_id text NOT NULL);"
+        )
+    finally:
+        await conn.close()
+    pg = PostgresStore(DSN)
+    await pg.start()
+    try:
+        columns = {
+            (r["table_name"], r["column_name"])
+            for r in await pg.pool.fetch(
+                "SELECT table_name, column_name FROM information_schema.columns "
+                "WHERE table_name IN ('api_keys', 'requests')"
+            )
+        }
+        assert ("api_keys", "sample_rate") in columns
+        assert ("requests", "session") in columns
+    finally:
+        await pg.close()
+
+
+async def test_key_updates_are_audited(store: PostgresStore) -> None:
+    record, _ = keylib.new_key(name="ensemble", team="agents")
+    await store.create_key(record, "test")
+    updated = await store.update_key(
+        record.key_id, {"rpm": 120, "sample_rate": 0.25, "daily_budget_usd": None}, "test"
+    )
+    assert updated is not None
+    assert (updated.rpm, updated.sample_rate, updated.daily_budget_usd) == (120, 0.25, None)
+    (entry, *_) = await store.list_audit(10)
+    assert entry["action"] == "key.update" and entry["detail"]["rpm"] == 120
+    with pytest.raises(ValueError, match="cannot change"):
+        await store.update_key(record.key_id, {"team": "other"}, "test")
+    with pytest.raises(asyncpg.CheckViolationError):
+        await store.update_key(record.key_id, {"sample_rate": 2.0}, "test")
+    await store.revoke_key(record.key_id, "test")
+    assert await store.update_key(record.key_id, {"rpm": 5}, "test") is None
+
+
+async def test_sessions_and_tasks_are_summed(store: PostgresStore) -> None:
+    batch = [
+        _record("a1", "k1", 0.25, session="run:1", task="ensemble.developer.change_set"),
+        _record("a2", "k1", 0.50, session="run:1", task="ensemble.reviewer.review", fallbacks=1),
+        _record("a3", "k1", 0.0, session="run:1", task="ensemble.reviewer.review", cache_hit=True),
+        _record("a4", "k2", 1.00, session="run:2", task="ensemble.developer.change_set"),
+        _record("a5", "k2", 0.0, session="", task="untagged", outcome="error", status=502),
+    ]
+    await store.insert_requests(batch)
+    today = utcnow().date()
+    detail = await store.session_detail("run:1")
+    assert detail is not None
+    totals = detail["totals"]
+    assert (totals["requests"], totals["cache_hits"], totals["fell_back"]) == (3, 1, 1)
+    assert totals["cost_usd"] == pytest.approx(0.75)
+    assert totals["input_tokens"] == 20, "the cache hit is not billed"
+    assert [t["task"] for t in detail["by_task"]] == [
+        "ensemble.developer.change_set",
+        "ensemble.reviewer.review",
+    ]
+    assert await store.session_detail("run:none") is None
+    sessions = await store.sessions_summary(today)
+    assert {s["session"] for s in sessions} == {"run:1", "run:2"}
+    only_k2 = await store.sessions_summary(today, ["k2"])
+    assert [s["session"] for s in only_k2] == ["run:2"]
+    tasks = {t["task"]: t for t in await store.tasks_summary(today)}
+    assert tasks["ensemble.developer.change_set"]["requests"] == 2
+    assert tasks["untagged"]["errors"] == 1
+    assert tasks["ensemble.developer.change_set"]["p50_latency_ms"] == 12.5
+
+
+async def test_samples_are_kept_listed_deleted_and_purged(store: PostgresStore) -> None:
+    def sample(request_id: str, key_id: str, age_days: float = 0) -> Sample:
+        return Sample(
+            request_id=request_id,
+            ts=utcnow() - timedelta(days=age_days),
+            key_id=key_id,
+            team="agents",
+            task="ensemble.architect.architecture",
+            session="run:1",
+            route="default",
+            provider="fake-a",
+            model="fake-small",
+            outcome="ok",
+            messages='[{"role": "user", "content": "hello [EMAIL]"}]',
+            response="hi",
+            redactions=1,
+        )
+
+    await store.insert_samples([sample("s1", "k1"), sample("s2", "k1", 40), sample("s3", "k2")])
+    await store.insert_samples([sample("s1", "k1")])  # a retried batch adds nothing
+    listed = await store.list_samples(None, None, 10)
+    assert len(listed) == 3 and listed[-1]["request_id"] == "s2", "newest first"
+    assert len(await store.list_samples("k1", "ensemble.architect.architecture", 10)) == 2
+    assert await store.purge_samples(utcnow() - timedelta(days=30)) == 1
+    assert await store.delete_samples("k1", "test") == 1
+    assert [s["request_id"] for s in await store.list_samples(None, None, 10)] == ["s3"]
+    (entry, *_) = await store.list_audit(10)
+    assert entry["action"] == "samples.delete" and entry["detail"] == {"deleted": 1}
