@@ -115,6 +115,25 @@ async def test_complete_sends_the_right_headers(monkeypatch: pytest.MonkeyPatch)
     await provider.aclose()
 
 
+async def test_a_provider_sets_the_answer_length_when_a_request_names_none() -> None:
+    # OpenAI-style clients such as Ensemble send no max_tokens and expect the model's own limit.
+    # Anthropic's API needs one, and 1,024 tokens would cut an agent's answer short.
+    seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["max_tokens"])
+        return httpx.Response(200, json=MESSAGE)
+
+    config = CONFIG.model_copy(update={"max_output_tokens": 32_000})
+    provider = build_provider("anthropic", config, httpx.MockTransport(handler))
+    await provider.complete({"messages": [{"role": "user", "content": "hi"}]}, "m")
+    await provider.complete(
+        {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 50}, "m"
+    )
+    assert seen == [32_000, 50], "the request's own limit still wins"
+    await provider.aclose()
+
+
 async def test_streaming_translation() -> None:
     provider = build_provider(
         "anthropic",

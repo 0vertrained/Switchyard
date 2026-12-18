@@ -70,6 +70,9 @@ class ProviderConfig(BaseModel):
     api_key_env: str | None = None
     timeouts: Timeouts = Timeouts()
     max_retries: int = Field(default=1, ge=0, le=5)
+    # The longest answer to ask for when a request names no limit. Anthropic's API needs one,
+    # and OpenAI-style clients often send none, expecting the model's own.
+    max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
 
     def api_key(self) -> str | None:
         if self.api_key_env is None:

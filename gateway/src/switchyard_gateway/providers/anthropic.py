@@ -55,7 +55,9 @@ def _text_of(content: Any) -> list[dict[str, str]] | str:
     raise _unsupported("this message content")
 
 
-def to_anthropic(body: dict[str, Any], model: str, stream: bool) -> dict[str, Any]:
+def to_anthropic(
+    body: dict[str, Any], model: str, stream: bool, max_tokens: int = DEFAULT_MAX_TOKENS
+) -> dict[str, Any]:
     if body.get("tools") or body.get("functions"):
         raise _unsupported("tools")
     system_parts: list[str] = []
@@ -75,7 +77,7 @@ def to_anthropic(body: dict[str, Any], model: str, stream: bool) -> dict[str, An
         "model": model,
         "messages": messages,
         "max_tokens": int(
-            body.get("max_completion_tokens") or body.get("max_tokens") or DEFAULT_MAX_TOKENS
+            body.get("max_completion_tokens") or body.get("max_tokens") or max_tokens
         ),
         "stream": stream,
     }
@@ -255,12 +257,13 @@ class AnthropicProvider:
         self.config = config
         self._client = client
         self._headers = {"anthropic-version": API_VERSION}
+        self._max_tokens = config.max_output_tokens or DEFAULT_MAX_TOKENS
         api_key = config.api_key()
         if api_key:
             self._headers["x-api-key"] = api_key
 
     async def complete(self, body: dict[str, Any], model: str) -> tuple[dict[str, Any], Usage]:
-        payload = to_anthropic(body, model, stream=False)
+        payload = to_anthropic(body, model, stream=False, max_tokens=self._max_tokens)
         try:
             async with asyncio.timeout(self.config.timeouts.total):
                 response = await self._client.post(
@@ -282,7 +285,7 @@ class AnthropicProvider:
         self, body: dict[str, Any], model: str, client_wants_usage: bool, capture: bool = False
     ) -> _AnthropicStream:
         timeouts = self.config.timeouts
-        payload = to_anthropic(body, model, stream=True)
+        payload = to_anthropic(body, model, stream=True, max_tokens=self._max_tokens)
         request = self._client.build_request(
             "POST",
             "/v1/messages",
