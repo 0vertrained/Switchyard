@@ -27,6 +27,7 @@ SCHEMA = pa.schema(
         ("key_id", pa.string()),
         ("team", pa.string()),
         ("task", pa.string()),
+        ("session", pa.string()),
         ("route", pa.string()),
         ("provider", pa.string()),
         ("model", pa.string()),

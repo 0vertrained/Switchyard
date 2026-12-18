@@ -115,6 +115,52 @@ class Metrics:
             "Live gateway replicas this one shares rate limits with.",
             registry=r,
         )
+        self.task_requests = Counter(
+            "switchyard_task_requests_total",
+            "Requests per task tag (X-Switchyard-Task) and outcome.",
+            ["task", "outcome"],
+            registry=r,
+        )
+        self.task_latency = Histogram(
+            "switchyard_task_request_duration_seconds",
+            "Time from arrival to the last byte, per task tag.",
+            ["task"],
+            buckets=_LATENCY_BUCKETS,
+            registry=r,
+        )
+        self.task_tokens = Counter(
+            "switchyard_task_tokens_total",
+            "Tokens billed by providers, per task tag.",
+            ["task", "direction"],
+            registry=r,
+        )
+        self.task_cost = Counter(
+            "switchyard_task_cost_usd_total",
+            "Estimated provider spend in US dollars, per task tag.",
+            ["task"],
+            registry=r,
+        )
+        self.samples_kept = Counter(
+            "switchyard_samples_kept_total",
+            "Requests whose content was kept for evaluation.",
+            registry=r,
+        )
+
+
+class TaskLabels:
+    """Gives the first ``limit`` task tags their own metric label and the rest "other"."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self._seen: set[str] = set()
+
+    def __call__(self, task: str) -> str:
+        if task in self._seen:
+            return task
+        if len(self._seen) < self.limit:
+            self._seen.add(task)
+            return task
+        return "other"
 
 
 def setup_tracing(app: object, service_name: str = "switchyard-gateway") -> bool:

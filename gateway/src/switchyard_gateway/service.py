@@ -24,6 +24,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, TypeVar
 
 import anyio
@@ -43,12 +44,12 @@ from .limits import BudgetTracker, RateLimiter, seconds_until_utc_midnight
 from .models import ChatRequest, error_body, stream_wants_usage
 from .pricing import PriceBook
 from .providers import Provider, ProviderError, UpstreamStream
-from .records import KeyRecord, RequestRecord, Usage, utcnow
-from .redact import redact_messages
+from .records import KeyRecord, RequestRecord, Sample, Usage, utcnow
+from .redact import redact_messages, redact_text
 from .requestlog import RequestLog
 from .routing import Resolution, UnknownModel, is_allowed, resolve
 from .store import Store, StoreUnavailable
-from .telemetry import Metrics
+from .telemetry import Metrics, TaskLabels
 
 log = logging.getLogger(__name__)
 tracer = trace.get_tracer("switchyard.gateway")
@@ -56,6 +57,7 @@ tracer = trace.get_tracer("switchyard.gateway")
 T = TypeVar("T")
 
 _TASK_CHARS = re.compile(r"[^a-z0-9_.:-]")
+_SESSION_CHARS = re.compile(r"[^A-Za-z0-9_.:-]")
 _MAX_HONORED_RETRY_AFTER = 2.0
 
 
@@ -95,6 +97,8 @@ class Call:
     body: dict[str, Any]
     stream: bool
     prompt_hash: str
+    session: str = ""
+    sampled: bool = False
     upstream_seconds: float = 0.0
     sleep_seconds: float = 0.0
     fallbacks: int = 0
@@ -136,6 +140,19 @@ def task_tag(value: str | None) -> str:
         return "untagged"
     cleaned = _TASK_CHARS.sub("-", value.strip().lower())[:64]
     return cleaned or "untagged"
+
+
+def session_tag(value: str | None) -> str:
+    """The session a request belongs to, such as an agent's run, as the caller named it.
+    Case is kept; anything outside letters, digits and ``_.:-`` becomes ``-``."""
+    if not value:
+        return ""
+    return _SESSION_CHARS.sub("-", value.strip())[:64]
+
+
+def sample_draw(request_id: str) -> float:
+    """A number in [0, 1) that is the same for the same request, from its random id."""
+    return int(request_id[4:12], 16) / 0x1_0000_0000
 
 
 def estimate_tokens(chars: int) -> int:
@@ -216,6 +233,7 @@ class Gateway:
         self.cache = ResponseCache(
             settings.response_cache_entries, settings.response_cache_ttl_seconds
         )
+        self.task_labels = TaskLabels(settings.task_label_limit)
         self.inflight = 0
         self.started = False
         self._hash_key = settings.prompt_hash_key.encode() if settings.prompt_hash_key else None
@@ -247,6 +265,7 @@ class Gateway:
                 self.request_log.run(self.settings.request_log_flush_seconds), name="requestlog"
             ),
             asyncio.create_task(self._heartbeat_loop(), name="heartbeat"),
+            asyncio.create_task(self._purge_loop(), name="purge"),
         ]
         self.started = True
 
@@ -288,6 +307,22 @@ class Gateway:
             except Exception:
                 log.exception("ledger flush failed")
             self.metrics.ledger_queue.set(len(self.ledger))
+
+    async def purge_samples(self) -> int:
+        cutoff = utcnow() - timedelta(days=self.settings.sample_retention_days)
+        return await self.store.purge_samples(cutoff)
+
+    async def _purge_loop(self) -> None:
+        while True:
+            try:
+                purged = await self.purge_samples()
+                if purged:
+                    log.info("deleted %d content samples past their retention", purged)
+            except StoreUnavailable:
+                pass
+            except Exception:
+                log.exception("sample purge failed")
+            await asyncio.sleep(3600)
 
     async def _heartbeat_once(self) -> None:
         await self.store.heartbeat(self.settings.replica_id)
@@ -480,6 +515,12 @@ class Gateway:
             body=body,
             stream=parsed.stream,
             prompt_hash="" if key.sensitive else self._prompt_hash(body["messages"]),
+            session=session_tag(request.headers.get("x-switchyard-session")),
+            sampled=(
+                not key.sensitive
+                and key.sample_rate > 0
+                and sample_draw(request_id) < key.sample_rate
+            ),
         )
 
         fingerprint = None
@@ -612,6 +653,12 @@ class Gateway:
             )
         cost = self.prices.cost(target.provider, target.model, usage)
         self._finish(call, target, status=200, outcome="ok", usage=usage, cost=cost)
+        if call.sampled:
+            answer = "".join(
+                str((choice.get("message") or {}).get("content") or "")
+                for choice in data.get("choices", [])
+            )
+            self._keep_sample(call, target, answer)
         if fingerprint is not None:
             self.cache.put(call.key.key_id, fingerprint, data, target.provider, target.model, usage)
         return JSONResponse(data, headers=self._headers(call, target, cost=cost, cache="miss"))
@@ -628,7 +675,9 @@ class Gateway:
         wants_usage = stream_wants_usage(call.body)
 
         async def attempt(provider: Provider, target: Target) -> UpstreamStream:
-            return await provider.open_stream(call.body, target.model, wants_usage)
+            return await provider.open_stream(
+                call.body, target.model, wants_usage, capture=call.sampled
+            )
 
         try:
             target, upstream = await self._try_targets(call, resolution, attempt)
@@ -704,6 +753,35 @@ class Gateway:
             ttft=ttft,
             error_type=error_type,
         )
+        if call.sampled and outcome == "ok":
+            self._keep_sample(call, target, "".join(upstream.captured))
+
+    def _keep_sample(self, call: Call, target: Target, answer: str) -> None:
+        """Keep a sampled request's content, redacted and cut to size, for evaluation."""
+        limit = self.settings.sample_max_chars
+        messages, hits = redact_messages(call.body["messages"])
+        text = json.dumps(messages, ensure_ascii=False)
+        answer, more = redact_text(answer)
+        truncated = len(text) > limit or len(answer) > limit
+        self.ledger.record_sample(
+            Sample(
+                request_id=call.request_id,
+                ts=call.ts,
+                key_id=call.key.key_id,
+                team=call.key.team,
+                task=call.task,
+                session=call.session,
+                route=call.route,
+                provider=target.provider,
+                model=target.model,
+                outcome="ok",
+                messages=text[:limit],
+                response=answer[:limit],
+                redactions=hits + more,
+                truncated=truncated,
+            )
+        )
+        self.metrics.samples_kept.inc()
 
     # ---- accounting ------------------------------------------------------------------
 
@@ -777,6 +855,7 @@ class Gateway:
             prompt_hash=call.prompt_hash,
             error_type=error_type,
             replica_id=self.settings.replica_id,
+            session=call.session,
         )
         self.ledger.record(record)
         self.request_log.record(record)
@@ -788,8 +867,14 @@ class Gateway:
             m.ttft.labels(call.route).observe(ttft)
         if outcome == "ok" and not cache_hit:
             m.overhead.observe(overhead)
+        task = self.task_labels(call.task)
+        m.task_requests.labels(task, outcome).inc()
+        m.task_latency.labels(task).observe(latency)
         if not cache_hit:
             m.tokens.labels(target.provider, target.model, "input").inc(usage.input_tokens)
             m.tokens.labels(target.provider, target.model, "output").inc(usage.output_tokens)
+            m.task_tokens.labels(task, "input").inc(usage.input_tokens)
+            m.task_tokens.labels(task, "output").inc(usage.output_tokens)
             if cost > 0:
                 m.cost.labels(target.provider, target.model).inc(cost)
+                m.task_cost.labels(task).inc(cost)

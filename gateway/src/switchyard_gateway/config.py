@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     max_concurrency: int = 512
     response_cache_entries: int = 10_000
     response_cache_ttl_seconds: float = 86_400.0
+    # Content samples, for keys that opt in: how long they are kept, and the most characters
+    # kept of a request's messages or of its answer.
+    sample_retention_days: int = 30
+    sample_max_chars: int = 200_000
+    # Task tags get their own metric labels up to this many; later ones count as "other",
+    # so a client inventing tags cannot blow up the metrics.
+    task_label_limit: int = 50
 
 
 class Timeouts(BaseModel):

@@ -43,6 +43,8 @@ def visible_models(config: GatewayConfig, allowed_patterns: list[str]) -> list[s
     names = list(config.routes)
     for route in config.routes.values():
         names.extend(target.ref for target in route.targets)
+    # Any priced model of a configured provider can be called directly, so it is listed too.
+    names.extend(ref for ref in sorted(config.pricing) if ref.partition("/")[0] in config.providers)
     seen: dict[str, None] = {}
     for name in names:
         if is_allowed(allowed_patterns, name):
