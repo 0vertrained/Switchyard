@@ -42,19 +42,22 @@ does all three steps below. These are the steps by hand, for anywhere else.
 ### 1. Start Switchyard in front of Ollama Cloud
 
 `config/ensemble.yaml` routes `ensemble` to Ollama Cloud's `gemma4:31b`, Ensemble's default model, with
-timeouts long enough for a model that reasons before it answers.
+timeouts long enough for a model that reasons before it answers. When Ollama cannot answer, because the
+account's usage is spent or the service is down, the route falls back to Claude Haiku 5.5 through Anthropic's
+API, if `ANTHROPIC_API_KEY` is set, and goes back to Ollama once it answers again.
 
 ```bash
 SWITCHYARD_CONFIG=ensemble.yaml OLLAMA_API_KEY=your-ollama-key make up
 ```
 
-Ollama bills per token. `config/ensemble.yaml` holds gemma4's rates from ollama.com/pricing, so the ledger
-shows dollars and a dollar budget can stop spending; check them there now and then.
+Both services bill per token. `config/ensemble.yaml` holds their published rates, so the ledger shows
+dollars and a dollar budget can stop spending; check them now and then.
 
 If Ensemble runs on another machine, Switchyard has to be reachable from there. On a Tailscale network,
-share it with [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve), as the Mac setup
-below does, rather than binding the port to the Tailscale address (`SWITCHYARD_BIND`): Serve can share `/v1`
-alone, and keeps working when the address comes up after Docker does.
+share it with [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve) as a TCP forward,
+as the Mac setup below does, rather than binding the port to the Tailscale address (`SWITCHYARD_BIND`), which
+fails when Docker starts before Tailscale. Serve's HTTP mode could share `/v1` alone, but it finds its
+handler by the name a caller used, and a caller that does not use Tailscale's DNS calls by address.
 
 ### 2. Make a key for Ensemble
 
@@ -93,12 +96,14 @@ mkdir -p ~/Switchyard && curl -fsSL https://github.com/0vertrained/Switchyard/ar
 [`deploy/mac/setup.sh`](../deploy/mac/setup.sh) then:
 
 1. checks for Docker Desktop and Tailscale, and that its ports are free;
-2. writes `~/Switchyard/.env`, readable by your account alone, with random admin and hashing keys and the
-   Ollama key, which it asks for without showing it (make a new one for this Mac, so it can be revoked alone);
+2. writes `~/Switchyard/.env`, readable by your account alone, with random admin and hashing keys, the
+   Ollama key (make a new one for this Mac, so it can be revoked alone) and, if you give one, an Anthropic
+   key for the fallback to Claude; it asks for keys without showing them;
 3. builds and starts the stack with `config/ensemble.yaml`, set to come back by itself after a restart, with
    the database and the fake providers closed to the Mac ([`compose.mac.yaml`](../deploy/mac/compose.mac.yaml));
-4. sends one short request through the gateway to Ollama Cloud, with a key made for that and revoked after;
-5. shares the gateway's `/v1` with your tailnet through Tailscale Serve, at `http://<the Mac's Tailscale
+4. sends one short request through the gateway, with a key made for that and revoked after, and says
+   which model answered it: Claude, if Ollama could not;
+5. shares the gateway with your tailnet through Tailscale Serve, at `http://<the Mac's Tailscale
    address>:8080/v1`;
 6. the first time, makes Ensemble's key: the route `ensemble` only, at most $5 a day, and a fifth of its
    calls kept for grading, redacted, for 30 days;
@@ -106,7 +111,7 @@ mkdir -p ~/Switchyard && curl -fsSL https://github.com/0vertrained/Switchyard/ar
 8. prints the three settings left to make in Ensemble.
 
 Run the same line again to update. The code is refreshed; `.env` and the ledger are kept. `--new-key`
-replaces Ensemble's key, and `--ollama-key` asks for the Ollama key again.
+replaces Ensemble's key, and `--ollama-key` and `--anthropic-key` ask for those keys again.
 
 To see whether it all works, at any time:
 
@@ -128,11 +133,12 @@ which you can add yourself on the server:
 ufw insert 1 allow out on tailscale0 to <the Mac's Tailscale address> port 8080 proto tcp
 ```
 
-That opens one address and port, and behind it only `/v1`, which answers nothing without a key. The admin
-API, the metrics and the dashboards are not shared at all. The script checks this from the server: `/v1`
-must answer 401 (a key is needed) and `/admin/keys` 404 (not shared). The key itself is kept in Ensemble's
-settings on the server, which runs' commands and tool servers cannot read, and spends at most $5 a day. To
-close the connection again: `ufw delete allow out on tailscale0 to <address> port 8080 proto tcp`.
+That opens one address and one port: Switchyard's. Calls there need a key, and the admin API needs the
+admin token, which never leaves the Mac's `.env`; only the health checks and the metrics page answer without
+one. The dashboards are not shared. The script checks this from the server: `/v1/models` and `/admin/keys`
+must both answer 401. Ensemble's key is kept in its settings on the server, which runs' commands and tool
+servers cannot read, and spends at most $5 a day. To close the connection again:
+`ufw delete allow out on tailscale0 to <address> port 8080 proto tcp`.
 
 ### In Ensemble
 
