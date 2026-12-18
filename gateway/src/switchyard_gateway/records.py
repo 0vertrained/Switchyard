@@ -24,6 +24,9 @@ class KeyRecord:
     daily_budget_usd: float | None = None
     sensitive: bool = False
     redact: bool = False
+    # Share of requests whose content is kept, redacted, for evaluation. 0 keeps none. Ignored for
+    # sensitive keys, whose content is never kept.
+    sample_rate: float = 0.0
     created_at: datetime = field(default_factory=utcnow)
     revoked_at: datetime | None = None
 
@@ -42,6 +45,7 @@ class KeyRecord:
             "daily_budget_usd": self.daily_budget_usd,
             "sensitive": self.sensitive,
             "redact": self.redact,
+            "sample_rate": self.sample_rate,
             "created_at": self.created_at.isoformat(),
             "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
         }
@@ -69,6 +73,7 @@ class RequestRecord:
     status: int
     outcome: str
     stream: bool
+    session: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
     usage_estimated: bool = False
@@ -87,3 +92,24 @@ class RequestRecord:
     @property
     def day(self) -> date:
         return self.ts.date()
+
+
+@dataclass(slots=True)
+class Sample:
+    """A request's content, kept for evaluation because its key opted in. Redacted before it
+    is stored, and deleted after the retention period."""
+
+    request_id: str
+    ts: datetime
+    key_id: str
+    team: str
+    task: str
+    session: str
+    route: str
+    provider: str
+    model: str
+    outcome: str
+    messages: str  # the request's messages as JSON, possibly cut short
+    response: str
+    redactions: int = 0
+    truncated: bool = False

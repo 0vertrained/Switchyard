@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
-from ..records import KeyRecord, RequestRecord, utcnow
-from .base import StoreUnavailable
+from ..records import KeyRecord, RequestRecord, Sample, utcnow
+from .base import KEY_CHANGES, StoreUnavailable
 
 
 class MemoryStore:
     def __init__(self) -> None:
         self.keys: dict[str, KeyRecord] = {}
         self.requests: dict[str, RequestRecord] = {}
+        self.samples: dict[str, Sample] = {}
         self.audit: list[dict[str, Any]] = []
         self.replicas: dict[str, float] = {}
         self.failing = False
@@ -62,6 +63,23 @@ class MemoryStore:
             self._audit(actor, "key.revoke", key_id, {})
             return True
 
+    async def update_key(
+        self, key_id: str, changes: dict[str, Any], actor: str
+    ) -> KeyRecord | None:
+        self._check()
+        unknown = set(changes) - KEY_CHANGES
+        if unknown:
+            raise ValueError(f"these key fields cannot change: {sorted(unknown)}")
+        async with self._lock:
+            record = self.keys.get(key_id)
+            if record is None or record.revoked_at is not None:
+                return None
+            for name, value in changes.items():
+                setattr(record, name, value)
+            if changes:
+                self._audit(actor, "key.update", key_id, dict(changes))
+            return dataclasses.replace(record)
+
     async def insert_requests(self, records: list[RequestRecord]) -> None:
         self._check()
         async with self._lock:
@@ -103,6 +121,87 @@ class MemoryStore:
             row["cost_usd"] += record.cost_usd
         return [rows[k] for k in sorted(rows)]
 
+    async def tasks_summary(
+        self, day: date, key_ids: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        self._check()
+        groups: dict[str, list[RequestRecord]] = defaultdict(list)
+        for record in self.requests.values():
+            if record.day == day and (key_ids is None or record.key_id in key_ids):
+                groups[record.task].append(record)
+        rows = [{"task": task, **_summarize(records)} for task, records in groups.items()]
+        return sorted(rows, key=lambda row: (-row["cost_usd"], row["task"]))
+
+    async def sessions_summary(
+        self, day: date, key_ids: list[str] | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        self._check()
+        groups: dict[str, list[RequestRecord]] = defaultdict(list)
+        for record in self.requests.values():
+            if (
+                record.day == day
+                and record.session
+                and (key_ids is None or record.key_id in key_ids)
+            ):
+                groups[record.session].append(record)
+        rows = [
+            {"session": session, **_span(records), **_summarize(records)}
+            for session, records in groups.items()
+        ]
+        return sorted(rows, key=lambda row: row["last_at"], reverse=True)[:limit]
+
+    async def session_detail(self, session: str) -> dict[str, Any] | None:
+        self._check()
+        records = [r for r in self.requests.values() if r.session == session]
+        if not records:
+            return None
+        by_task: dict[str, list[RequestRecord]] = defaultdict(list)
+        by_model: dict[tuple[str, str], list[RequestRecord]] = defaultdict(list)
+        for record in records:
+            by_task[record.task].append(record)
+            by_model[(record.provider, record.model)].append(record)
+        return {
+            "session": session,
+            "totals": {**_span(records), **_summarize(records)},
+            "by_task": [{"task": t, **_summarize(rs)} for t, rs in sorted(by_task.items())],
+            "by_model": [
+                {"provider": p, "model": m, **_summarize(rs)}
+                for (p, m), rs in sorted(by_model.items())
+            ],
+        }
+
+    async def insert_samples(self, samples: list[Sample]) -> None:
+        self._check()
+        for sample in samples:
+            self.samples.setdefault(sample.request_id, sample)
+
+    async def list_samples(
+        self, key_id: str | None, task: str | None, limit: int
+    ) -> list[dict[str, Any]]:
+        self._check()
+        found = [
+            s
+            for s in self.samples.values()
+            if (key_id is None or s.key_id == key_id) and (task is None or s.task == task)
+        ]
+        found.sort(key=lambda s: s.ts, reverse=True)
+        return [{**dataclasses.asdict(s), "ts": s.ts.isoformat()} for s in found[:limit]]
+
+    async def delete_samples(self, key_id: str, actor: str) -> int:
+        self._check()
+        doomed = [rid for rid, s in self.samples.items() if s.key_id == key_id]
+        for rid in doomed:
+            del self.samples[rid]
+        self._audit(actor, "samples.delete", key_id, {"deleted": len(doomed)})
+        return len(doomed)
+
+    async def purge_samples(self, older_than: datetime) -> int:
+        self._check()
+        doomed = [rid for rid, s in self.samples.items() if s.ts < older_than]
+        for rid in doomed:
+            del self.samples[rid]
+        return len(doomed)
+
     async def append_audit(
         self, actor: str, action: str, target: str, detail: dict[str, Any]
     ) -> None:
@@ -133,3 +232,38 @@ class MemoryStore:
         self._check()
         cutoff = utcnow().timestamp() - within_seconds
         return sum(1 for seen in self.replicas.values() if seen >= cutoff)
+
+
+def _percentile(values: list[float], q: float) -> float | None:
+    """Linear interpolation between closest ranks, as PostgreSQL's percentile_cont does."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = q * (len(ordered) - 1)
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    value = ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+    return round(value, 1)
+
+
+def _summarize(records: list[RequestRecord]) -> dict[str, Any]:
+    billed = [r for r in records if not r.cache_hit]
+    ok = [r.latency_ms for r in records if r.outcome == "ok"]
+    return {
+        "requests": len(records),
+        "errors": sum(1 for r in records if r.outcome == "error"),
+        "cache_hits": sum(1 for r in records if r.cache_hit),
+        "fell_back": sum(1 for r in records if r.fallbacks > 0),
+        "input_tokens": sum(r.input_tokens for r in billed),
+        "output_tokens": sum(r.output_tokens for r in billed),
+        "cost_usd": sum(r.cost_usd for r in records),
+        "p50_latency_ms": _percentile(ok, 0.5),
+        "p95_latency_ms": _percentile(ok, 0.95),
+    }
+
+
+def _span(records: list[RequestRecord]) -> dict[str, Any]:
+    return {
+        "first_at": min(r.ts for r in records).isoformat(),
+        "last_at": max(r.ts for r in records).isoformat(),
+    }

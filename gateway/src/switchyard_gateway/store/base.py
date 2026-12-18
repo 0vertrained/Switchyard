@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Protocol
 
-from ..records import KeyRecord, RequestRecord
+from ..records import KeyRecord, RequestRecord, Sample
+
+# The fields of a key that can change after it is made. Who it belongs to and whether it is
+# sensitive cannot: a key that should be sensitive is revoked and made again.
+KEY_CHANGES = frozenset({"allowed_models", "rpm", "daily_budget_usd", "sample_rate", "redact"})
 
 
 class StoreUnavailable(RuntimeError):
@@ -31,6 +35,13 @@ class Store(Protocol):
         """Revoke an active key and write its audit entry together. False if none."""
         ...
 
+    async def update_key(
+        self, key_id: str, changes: dict[str, Any], actor: str
+    ) -> KeyRecord | None:
+        """Change an active key's limits, writing the audit entry in the same transaction.
+        Only the fields in KEY_CHANGES may change. None if there is no such active key."""
+        ...
+
     async def insert_requests(self, records: list[RequestRecord]) -> None: ...
 
     async def spend_by_key(self, day: date) -> dict[str, float]: ...
@@ -41,6 +52,34 @@ class Store(Protocol):
         """Billed requests per provider and model: every request a provider answered,
         including streams cut short, but not cache hits or failed requests."""
         ...
+
+    async def tasks_summary(
+        self, day: date, key_ids: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """Requests, billed tokens, cost and latency per task tag, for one day."""
+        ...
+
+    async def sessions_summary(
+        self, day: date, key_ids: list[str] | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """The same per session (a run, a conversation), newest first."""
+        ...
+
+    async def session_detail(self, session: str) -> dict[str, Any] | None:
+        """One session across all days: totals, and the same per task and per model."""
+        ...
+
+    async def insert_samples(self, samples: list[Sample]) -> None: ...
+
+    async def list_samples(
+        self, key_id: str | None, task: str | None, limit: int
+    ) -> list[dict[str, Any]]: ...
+
+    async def delete_samples(self, key_id: str, actor: str) -> int:
+        """Delete a key's samples and write the audit entry together. Returns how many."""
+        ...
+
+    async def purge_samples(self, older_than: datetime) -> int: ...
 
     async def append_audit(
         self, actor: str, action: str, target: str, detail: dict[str, Any]

@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from importlib import resources
 from typing import Any
 
 import asyncpg
 
-from ..records import KeyRecord, RequestRecord
-from .base import StoreUnavailable
+from ..records import KeyRecord, RequestRecord, Sample
+from .base import KEY_CHANGES, StoreUnavailable
 
 _MIGRATION_LOCK = 0x5357_4954  # "SWIT": one lock id for schema changes across replicas
 
@@ -26,7 +26,7 @@ _UNAVAILABLE = (
 
 _KEY_COLUMNS = (
     "key_id, name, team, salt, secret_hash, allowed_models, rpm, daily_budget_usd, "
-    "sensitive, redact, created_at, revoked_at"
+    "sensitive, redact, sample_rate, created_at, revoked_at"
 )
 
 _REQUEST_COLUMNS = (
@@ -56,6 +56,7 @@ _REQUEST_COLUMNS = (
     "prompt_hash",
     "error_type",
     "replica_id",
+    "session",
 )
 
 _INSERT_AUDIT = (
@@ -67,6 +68,57 @@ _INSERT_REQUEST = (
     + ", ".join(f"${i}" for i in range(1, len(_REQUEST_COLUMNS) + 1))
     + ") ON CONFLICT (request_id) DO NOTHING"
 )
+
+
+# What every summary row counts. Tokens and cost are what providers billed, so cache hits
+# are left out of them; requests counts everything that was admitted.
+_SUMMARY_COLUMNS = (
+    "count(*) AS requests, "
+    "count(*) FILTER (WHERE outcome = 'error') AS errors, "
+    "count(*) FILTER (WHERE cache_hit) AS cache_hits, "
+    "count(*) FILTER (WHERE fallbacks > 0) AS fell_back, "
+    "coalesce(sum(input_tokens) FILTER (WHERE NOT cache_hit), 0)::bigint AS input_tokens, "
+    "coalesce(sum(output_tokens) FILTER (WHERE NOT cache_hit), 0)::bigint AS output_tokens, "
+    "coalesce(sum(cost_usd), 0)::float8 AS cost_usd, "
+    "percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) "
+    "FILTER (WHERE outcome = 'ok') AS p50_latency_ms, "
+    "percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) "
+    "FILTER (WHERE outcome = 'ok') AS p95_latency_ms"
+)
+
+_SAMPLE_COLUMNS = (
+    "request_id",
+    "ts",
+    "key_id",
+    "team",
+    "task",
+    "session",
+    "route",
+    "provider",
+    "model",
+    "outcome",
+    "messages",
+    "response",
+    "redactions",
+    "truncated",
+)
+
+_INSERT_SAMPLE = (
+    f"INSERT INTO samples ({', '.join(_SAMPLE_COLUMNS)}) VALUES ("  # noqa: S608
+    + ", ".join(f"${i}" for i in range(1, len(_SAMPLE_COLUMNS) + 1))
+    + ") ON CONFLICT (request_id) DO NOTHING"
+)
+
+
+def _summary(row: asyncpg.Record) -> dict[str, Any]:
+    out = dict(row)
+    for name in ("first_at", "last_at"):
+        if out.get(name) is not None:
+            out[name] = out[name].isoformat()
+    for name in ("p50_latency_ms", "p95_latency_ms"):
+        if out.get(name) is not None:
+            out[name] = round(float(out[name]), 1)
+    return out
 
 
 def _key_from_row(row: asyncpg.Record) -> KeyRecord:
@@ -82,6 +134,7 @@ def _key_from_row(row: asyncpg.Record) -> KeyRecord:
         daily_budget_usd=float(budget) if budget is not None else None,
         sensitive=row["sensitive"],
         redact=row["redact"],
+        sample_rate=float(row["sample_rate"]),
         created_at=row["created_at"],
         revoked_at=row["revoked_at"],
     )
@@ -154,7 +207,7 @@ class PostgresStore:
             async with self.pool.acquire() as conn, conn.transaction():
                 await conn.execute(
                     f"INSERT INTO api_keys ({_KEY_COLUMNS}) "  # noqa: S608
-                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
                     record.key_id,
                     record.name,
                     record.team,
@@ -165,6 +218,7 @@ class PostgresStore:
                     record.daily_budget_usd,
                     record.sensitive,
                     record.redact,
+                    record.sample_rate,
                     record.created_at,
                     record.revoked_at,
                 )
@@ -190,6 +244,31 @@ class PostgresStore:
                     return False
                 await conn.execute(_INSERT_AUDIT, actor, "key.revoke", key_id, "{}")
                 return True
+        except _UNAVAILABLE as exc:
+            raise StoreUnavailable(str(exc)) from exc
+
+    async def update_key(
+        self, key_id: str, changes: dict[str, Any], actor: str
+    ) -> KeyRecord | None:
+        unknown = set(changes) - KEY_CHANGES
+        if unknown:
+            raise ValueError(f"these key fields cannot change: {sorted(unknown)}")
+        if not changes:
+            return await self.get_key(key_id)
+        names = sorted(changes)
+        assignments = ", ".join(f"{name} = ${i}" for i, name in enumerate(names, start=2))
+        try:
+            async with self.pool.acquire() as conn, conn.transaction():
+                row = await conn.fetchrow(
+                    f"UPDATE api_keys SET {assignments} "  # noqa: S608 - names come from KEY_CHANGES
+                    f"WHERE key_id = $1 AND revoked_at IS NULL RETURNING {_KEY_COLUMNS}",
+                    key_id,
+                    *(changes[name] for name in names),
+                )
+                if row is None:
+                    return None
+                await conn.execute(_INSERT_AUDIT, actor, "key.update", key_id, json.dumps(changes))
+                return _key_from_row(row)
         except _UNAVAILABLE as exc:
             raise StoreUnavailable(str(exc)) from exc
 
@@ -224,6 +303,7 @@ class PostgresStore:
                 r.prompt_hash,
                 r.error_type,
                 r.replica_id,
+                r.session,
             )
             for r in records
         ]
@@ -256,6 +336,114 @@ class PostgresStore:
             key_ids,
         )
         return [dict(r) for r in rows]
+
+    async def tasks_summary(
+        self, day: date, key_ids: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        rows = await self._fetch(
+            f"SELECT task, {_SUMMARY_COLUMNS} FROM requests "  # noqa: S608
+            "WHERE day = $1 AND ($2::text[] IS NULL OR key_id = ANY($2::text[])) "
+            "GROUP BY task ORDER BY cost_usd DESC, task",
+            day,
+            key_ids,
+        )
+        return [_summary(r) for r in rows]
+
+    async def sessions_summary(
+        self, day: date, key_ids: list[str] | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        rows = await self._fetch(
+            f"SELECT session, min(ts) AS first_at, max(ts) AS last_at, {_SUMMARY_COLUMNS} "  # noqa: S608
+            "FROM requests WHERE day = $1 AND session <> '' "
+            "AND ($2::text[] IS NULL OR key_id = ANY($2::text[])) "
+            "GROUP BY session ORDER BY max(ts) DESC LIMIT $3",
+            day,
+            key_ids,
+            limit,
+        )
+        return [_summary(r) for r in rows]
+
+    async def session_detail(self, session: str) -> dict[str, Any] | None:
+        totals = await self._fetch(
+            f"SELECT min(ts) AS first_at, max(ts) AS last_at, {_SUMMARY_COLUMNS} "  # noqa: S608
+            "FROM requests WHERE session = $1",
+            session,
+        )
+        if not totals or totals[0]["requests"] == 0:
+            return None
+        by_task = await self._fetch(
+            f"SELECT task, {_SUMMARY_COLUMNS} FROM requests WHERE session = $1 "  # noqa: S608
+            "GROUP BY task ORDER BY task",
+            session,
+        )
+        by_model = await self._fetch(
+            f"SELECT provider, model, {_SUMMARY_COLUMNS} FROM requests "  # noqa: S608
+            "WHERE session = $1 GROUP BY provider, model ORDER BY provider, model",
+            session,
+        )
+        return {
+            "session": session,
+            "totals": _summary(totals[0]),
+            "by_task": [_summary(r) for r in by_task],
+            "by_model": [_summary(r) for r in by_model],
+        }
+
+    async def insert_samples(self, samples: list[Sample]) -> None:
+        if not samples:
+            return
+        rows = [
+            (
+                x.request_id,
+                x.ts,
+                x.key_id,
+                x.team,
+                x.task,
+                x.session,
+                x.route,
+                x.provider,
+                x.model,
+                x.outcome,
+                x.messages,
+                x.response,
+                x.redactions,
+                x.truncated,
+            )
+            for x in samples
+        ]
+        try:
+            async with self.pool.acquire() as conn, conn.transaction():
+                await conn.executemany(_INSERT_SAMPLE, rows)
+        except _UNAVAILABLE as exc:
+            raise StoreUnavailable(str(exc)) from exc
+
+    async def list_samples(
+        self, key_id: str | None, task: str | None, limit: int
+    ) -> list[dict[str, Any]]:
+        rows = await self._fetch(
+            f"SELECT {', '.join(_SAMPLE_COLUMNS)} FROM samples "  # noqa: S608
+            "WHERE ($1::text IS NULL OR key_id = $1) AND ($2::text IS NULL OR task = $2) "
+            "ORDER BY ts DESC LIMIT $3",
+            key_id,
+            task,
+            limit,
+        )
+        return [{**dict(r), "ts": r["ts"].isoformat()} for r in rows]
+
+    async def delete_samples(self, key_id: str, actor: str) -> int:
+        try:
+            async with self.pool.acquire() as conn, conn.transaction():
+                status = await conn.execute("DELETE FROM samples WHERE key_id = $1", key_id)
+                deleted = int(status.split()[-1])
+                await conn.execute(
+                    _INSERT_AUDIT, actor, "samples.delete", key_id, json.dumps({"deleted": deleted})
+                )
+                return deleted
+        except _UNAVAILABLE as exc:
+            raise StoreUnavailable(str(exc)) from exc
+
+    async def purge_samples(self, older_than: datetime) -> int:
+        status = await self._execute("DELETE FROM samples WHERE ts < $1", older_than)
+        return int(status.split()[-1])
 
     async def append_audit(
         self, actor: str, action: str, target: str, detail: dict[str, Any]

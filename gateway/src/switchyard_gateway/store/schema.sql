@@ -12,9 +12,15 @@ CREATE TABLE IF NOT EXISTS api_keys (
     daily_budget_usd numeric(14, 6),
     sensitive        boolean NOT NULL DEFAULT false,
     redact           boolean NOT NULL DEFAULT false,
+    sample_rate      double precision NOT NULL DEFAULT 0
+                     CHECK (sample_rate >= 0 AND sample_rate <= 1),
     created_at       timestamptz NOT NULL,
     revoked_at       timestamptz
 );
+
+-- Columns added after the first release. Each statement is a no-op on a fresh database.
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS sample_rate double precision NOT NULL DEFAULT 0
+    CHECK (sample_rate >= 0 AND sample_rate <= 1);
 
 -- One row per request: the cost ledger and the request log in one table.
 -- No prompt or response text is ever stored here.
@@ -44,10 +50,36 @@ CREATE TABLE IF NOT EXISTS requests (
     policy_version  text NOT NULL,
     prompt_hash     text NOT NULL,
     error_type      text,
-    replica_id      text NOT NULL
+    replica_id      text NOT NULL,
+    session         text NOT NULL DEFAULT ''
 );
 
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS session text NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS requests_day_key ON requests (day, key_id);
+CREATE INDEX IF NOT EXISTS requests_session ON requests (session) WHERE session <> '';
+
+-- Content kept for evaluation, only for keys that opt in, redacted before it gets here, and
+-- deleted after the retention period. Nothing else in the gateway stores prompt text.
+CREATE TABLE IF NOT EXISTS samples (
+    request_id text PRIMARY KEY,
+    ts         timestamptz NOT NULL,
+    key_id     text NOT NULL,
+    team       text NOT NULL,
+    task       text NOT NULL,
+    session    text NOT NULL,
+    route      text NOT NULL,
+    provider   text NOT NULL,
+    model      text NOT NULL,
+    outcome    text NOT NULL,
+    messages   text NOT NULL,
+    response   text NOT NULL,
+    redactions integer NOT NULL,
+    truncated  boolean NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS samples_ts ON samples (ts);
+CREATE INDEX IF NOT EXISTS samples_key_task ON samples (key_id, task);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id     bigserial PRIMARY KEY,
