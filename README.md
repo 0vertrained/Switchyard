@@ -141,7 +141,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 ## Docs
 
 - [Local stack](docs/local-stack.md): running it, keys, breaking the fake providers, settings
-- [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, the rehearsal
+- [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, running it on a Mac for Ensemble's server, the rehearsal
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
@@ -159,6 +159,7 @@ gateway/              the gateway service (Python, FastAPI)
 tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down on cue
 config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
+deploy/mac/           one script that keeps it running on a Mac, for Ensemble's server over Tailscale
 scripts/              failure drill and Locust load test
 docs/                 architecture decisions, local stack guide, results
 ```
