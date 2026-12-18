@@ -1,0 +1,38 @@
+# Switchyard kept running on a Mac, for Ensemble's server to reach over Tailscale. Used on top of
+# compose.yaml: deploy/mac/setup.sh puts both in .env's COMPOSE_FILE, so plain `docker compose`
+# commands in this folder use them too.
+#
+# - Everything comes back by itself when Docker or the Mac restarts.
+# - The Mac opens three ports, each to itself alone: the gateway (for Tailscale Serve and the admin
+#   API), Grafana and Jaeger. The database and the fake providers are reached only from inside the
+#   stack, so a Postgres of your own keeps port 5432. The ports can be moved in .env.
+# - Needs Docker Compose 2.24.4 or newer, for !reset and !override.
+
+services:
+  postgres:
+    restart: unless-stopped
+    ports: !reset []
+
+  fake-a:
+    ports: !reset []
+
+  fake-b:
+    ports: !reset []
+
+  gateway:
+    ports: !override ["127.0.0.1:${SWITCHYARD_LOCAL_PORT:-8080}:8080"]
+
+  otel-collector:
+    restart: unless-stopped
+
+  jaeger:
+    restart: unless-stopped
+    ports: !override ["127.0.0.1:${SWITCHYARD_JAEGER_PORT:-16686}:16686"]
+
+  prometheus:
+    restart: unless-stopped
+    ports: !reset []
+
+  grafana:
+    restart: unless-stopped
+    ports: !override ["127.0.0.1:${SWITCHYARD_GRAFANA_PORT:-3000}:3000"]
