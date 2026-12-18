@@ -108,6 +108,16 @@ mkdir -p ~/Switchyard && curl -fsSL https://github.com/0vertrained/Switchyard/ar
 Run the same line again to update. The code is refreshed; `.env` and the ledger are kept. `--new-key`
 replaces Ensemble's key, and `--ollama-key` asks for the Ollama key again.
 
+To see whether it all works, at any time:
+
+```bash
+bash ~/Switchyard/deploy/mac/check.sh
+```
+
+It changes nothing. It checks the stack, the gateway, Tailscale Serve, Ensemble's key, and the calls Ensemble
+has made through Switchyard since yesterday, by session and by role. If there are none, it offers to check
+from Ensemble's server, over Tailscale SSH, that the server can reach the Mac.
+
 ### The one connection it opens
 
 Ensemble's server refuses to start connections to your devices: its firewall denies everything outbound on

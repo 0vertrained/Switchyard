@@ -159,7 +159,7 @@ gateway/              the gateway service (Python, FastAPI)
 tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down on cue
 config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
-deploy/mac/           one script that keeps it running on a Mac, for Ensemble's server over Tailscale
+deploy/mac/           keeps it running on a Mac for Ensemble's server over Tailscale, and checks it
 scripts/              failure drill and Locust load test
 docs/                 architecture decisions, local stack guide, results
 ```
