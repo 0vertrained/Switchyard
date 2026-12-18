@@ -4,6 +4,7 @@
                           and revoked after
     python - key          make Ensemble's key if it has none, and print it, once
     python - key --new    revoke Ensemble's key and make another
+    python - status       Ensemble's key, and the calls made with it since yesterday (UTC)
 
 The admin token is the container's own SWITCHYARD_ADMIN_TOKEN, so it is never on a command line.
 Each action prints one line for setup.sh: a word for what happened, then the detail.
@@ -17,6 +18,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 BASE = os.environ.get("SWITCHYARD_ADMIN_URL", "http://127.0.0.1:8080")
@@ -137,11 +139,69 @@ def key(new: bool) -> str:
     return f"key {made['api_key']}"
 
 
+def ago(when: str) -> str:
+    seconds = (datetime.now(UTC) - datetime.fromisoformat(when)).total_seconds()
+    if seconds < 90:
+        return "just now"
+    if seconds < 90 * 60:
+        return f"{round(seconds / 60)} minutes ago"
+    return f"{round(seconds / 3600)} hours ago"
+
+
+def status() -> list[str]:
+    """Lines for check.sh: ok, FIX or note, then what was found."""
+    status, listing, _ = call("GET", "/admin/keys")
+    if status != 200:
+        return [f"FIX   Switchyard's admin API answered HTTP {status}: {said(listing)}"]
+    live = [k for k in listing["data"] if k["name"] == NAME and k["revoked_at"] is None]
+    if not live:
+        return ["FIX   Ensemble has no key. Run setup.sh again to make one."]
+    key_id = live[0]["key_id"]
+    lines = [f"ok    Ensemble's key is live ({key_id}, made {live[0]['created_at'][:10]})."]
+
+    # Ledger writes are batched, so the newest calls are written before they are read.
+    call("POST", "/admin/flush")
+    today = datetime.now(UTC).date()
+    sessions: list[dict[str, Any]] = []
+    tasks: dict[str, int] = {}
+    for day in (today - timedelta(days=1), today):
+        _, got, _ = call("GET", f"/admin/ledger/sessions?day={day}&key_id={key_id}&limit=1000")
+        sessions.extend(got["data"])
+        _, got, _ = call("GET", f"/admin/ledger/tasks?day={day}&key_id={key_id}")
+        for row in got["data"]:
+            tasks[row["task"]] = tasks.get(row["task"], 0) + row["requests"]
+    if not sessions:
+        return [*lines, "none  Ensemble has made no calls with it since yesterday (UTC)."]
+
+    total = {
+        name: sum(row[name] for row in sessions)
+        for name in ("requests", "errors", "fell_back", "input_tokens", "output_tokens", "cost_usd")
+    }
+    mark = "ok   " if total["errors"] < total["requests"] else "FIX  "
+    lines.append(
+        f"{mark} {total['requests']} calls from Ensemble since yesterday (UTC), "
+        f"{total['errors']} of them failed and {total['fell_back']} fell back: "
+        f"{total['input_tokens']:,} tokens in, {total['output_tokens']:,} out, "
+        f"${total['cost_usd']:.4f}."
+    )
+    for row in sorted(sessions, key=lambda row: row["last_at"], reverse=True)[:5]:
+        lines.append(
+            f"        {row['session']}: {row['requests']} calls, the last {ago(row['last_at'])}"
+        )
+    if len(sessions) > 5:
+        lines.append(f"        and {len(sessions) - 5} more sessions")
+    named = ", ".join(f"{task} {count}" for task, count in sorted(tasks.items()))
+    lines.append(f"        by role and artifact: {named}")
+    return lines
+
+
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if action == "check":
         print(check())
     elif action == "key":
         print(key(new="--new" in sys.argv[2:]))
+    elif action == "status":
+        print("\n".join(status()))
     else:
         print(f"fail unknown action {action!r}")
