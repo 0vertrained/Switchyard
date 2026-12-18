@@ -4,13 +4,15 @@
 #   SWITCHYARD_CONFIG=ensemble.yaml OLLAMA_API_KEY=... docker compose up -d
 #
 # Then add Switchyard in Ensemble's Settings and choose the model switchyard/ensemble.
-# docs/ensemble.md has the whole setup.
+# docs/ensemble.md has the whole setup, and deploy/mac/setup.sh does it on a Mac.
 #
 # Timeouts are long on purpose. A model that reasons can take minutes before its first
 # word on a big prompt, and Ensemble itself waits up to 10 minutes of silence and 30 in all.
 #
-# Prices: Ollama bills per token. Put the rates from your Ollama plan here; until then the
-# ledger counts tokens but records $0, and daily budgets in dollars cannot bite.
+# Prices: Ollama bills per token, at the rates on ollama.com/pricing. These were read there on
+# December 18, 2026. Ollama charges less for cached input ($0.05 per million for gemma4), which
+# this config has no field for, so the ledger errs a little high, never low. Check the page
+# again when a rate looks wrong, and rebuild (docker compose up -d --build) after a change.
 
 providers:
   ollama-cloud:
@@ -34,4 +36,4 @@ routes:
       - {provider: ollama-cloud, model: "gemma4:31b"}
 
 pricing:
-  "ollama-cloud/gemma4:31b": {input_per_mtok: 0, output_per_mtok: 0}
+  "ollama-cloud/gemma4:31b": {input_per_mtok: 0.14, output_per_mtok: 0.40}
