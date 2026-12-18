@@ -1,4 +1,4 @@
-"""The admin API: keys, spend and the audit log.
+"""The admin API: keys, spend, content samples and the audit log.
 
 Off unless SWITCHYARD_ADMIN_TOKEN is set; every route then needs that token as a bearer
 token. Every change is written to the audit log, which the database keeps append-only.
@@ -12,7 +12,7 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import keys as keylib
 from .records import utcnow
@@ -20,6 +20,7 @@ from .service import Gateway
 from .store import StoreUnavailable
 
 _KEY_ID = re.compile(r"^[0-9a-f]{12}$")
+_SESSION = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
 class NewKey(BaseModel):
@@ -32,6 +33,33 @@ class NewKey(BaseModel):
     daily_budget_usd: float | None = Field(default=None, ge=0)
     sensitive: bool = False
     redact: bool = False
+    sample_rate: float = Field(default=0.0, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _sensitive_keys_keep_no_content(self) -> NewKey:
+        if self.sensitive and self.sample_rate > 0:
+            raise ValueError("a sensitive key cannot keep content samples")
+        return self
+
+
+class KeyChange(BaseModel):
+    """The limits of an existing key. Fields left out stay as they are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_models: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    rpm: int | None = Field(default=None, ge=1, le=1_000_000)
+    daily_budget_usd: float | None = Field(default=None, ge=0)
+    sample_rate: float | None = Field(default=None, ge=0, le=1)
+    redact: bool | None = None
+
+    def changes(self) -> dict[str, Any]:
+        # A budget can be set to null to remove it; the others cannot be null.
+        out = {name: getattr(self, name) for name in self.model_fields_set}
+        for name in ("allowed_models", "rpm", "sample_rate", "redact"):
+            if name in out and out[name] is None:
+                raise ValueError(f"{name} cannot be null")
+        return out
 
 
 def _unavailable(exc: StoreUnavailable) -> HTTPException:
@@ -66,6 +94,7 @@ def admin_router(gateway: Gateway) -> APIRouter:
             sensitive=spec.sensitive,
             redact=spec.redact,
         )
+        record.sample_rate = spec.sample_rate
         try:
             await gateway.store.create_key(record, actor)
         except StoreUnavailable as exc:
@@ -98,6 +127,26 @@ def admin_router(gateway: Gateway) -> APIRouter:
         gateway.keys.forget(key_id)
         return {"key_id": key_id, "revoked": True}
 
+    @router.patch("/keys/{key_id}")
+    async def change_key(key_id: str, change: KeyChange, actor: Actor) -> dict[str, Any]:
+        if not _KEY_ID.match(key_id):
+            raise HTTPException(404, "no such key")
+        try:
+            changes = change.changes()
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        try:
+            current = await gateway.store.get_key(key_id)
+            if current is not None and current.sensitive and changes.get("sample_rate", 0) > 0:
+                raise HTTPException(400, "a sensitive key cannot keep content samples")
+            record = await gateway.store.update_key(key_id, changes, actor)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        if record is None:
+            raise HTTPException(404, "no such active key")
+        gateway.keys.remember(record)
+        return {"key": record.public_view()}
+
     @router.get("/ledger/summary")
     async def ledger_summary(
         actor: Actor,
@@ -121,6 +170,75 @@ def admin_router(gateway: Gateway) -> APIRouter:
             "totals": totals,
             "unflushed_records": len(gateway.ledger),
         }
+
+    @router.get("/ledger/tasks")
+    async def ledger_tasks(
+        actor: Actor,
+        day: Annotated[date | None, Query()] = None,
+        key_id: Annotated[list[str] | None, Query(max_length=100)] = None,
+    ) -> dict[str, Any]:
+        """Requests, billed tokens, cost and latency for each task tag on one day."""
+        day = day or utcnow().date()
+        try:
+            rows = await gateway.store.tasks_summary(day, key_id)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        return {"day": day.isoformat(), "data": rows}
+
+    @router.get("/ledger/sessions")
+    async def ledger_sessions(
+        actor: Actor,
+        day: Annotated[date | None, Query()] = None,
+        key_id: Annotated[list[str] | None, Query(max_length=100)] = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    ) -> dict[str, Any]:
+        """The sessions (an agent's runs, a chat) seen on one day, newest first."""
+        day = day or utcnow().date()
+        try:
+            rows = await gateway.store.sessions_summary(day, key_id, limit)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        return {"day": day.isoformat(), "data": rows}
+
+    @router.get("/ledger/sessions/{session}")
+    async def ledger_session(session: str, actor: Actor) -> dict[str, Any]:
+        """One session in full: its totals, and the same for each task and model in it."""
+        if not _SESSION.match(session):
+            raise HTTPException(404, "no such session")
+        try:
+            detail = await gateway.store.session_detail(session)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        if detail is None:
+            raise HTTPException(404, "no such session")
+        return detail
+
+    @router.get("/samples")
+    async def samples(
+        actor: Actor,
+        key_id: Annotated[str | None, Query()] = None,
+        task: Annotated[str | None, Query(max_length=64)] = None,
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    ) -> dict[str, Any]:
+        """Kept content, newest first, for building evaluation sets. Redacted when kept."""
+        try:
+            rows = await gateway.store.list_samples(key_id, task, limit)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        return {"data": rows}
+
+    @router.delete("/samples")
+    async def delete_samples(
+        actor: Actor, key_id: Annotated[str, Query(min_length=1)]
+    ) -> dict[str, Any]:
+        """Delete everything kept for one key, at once. The audit log records it."""
+        if not _KEY_ID.match(key_id):
+            raise HTTPException(404, "no such key")
+        try:
+            deleted = await gateway.store.delete_samples(key_id, actor)
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        return {"key_id": key_id, "deleted": deleted}
 
     @router.post("/flush")
     async def flush(actor: Actor) -> dict[str, Any]:
