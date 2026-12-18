@@ -1,0 +1,125 @@
+{
+  "passed": true,
+  "settings": {
+    "gateway": "http://127.0.0.1:8080",
+    "fake_a": "http://127.0.0.1:9001",
+    "fake_b": "http://127.0.0.1:9002",
+    "rps": "50.0",
+    "duration": "40.0",
+    "outage": "error"
+  },
+  "checks": [
+    {
+      "name": "key over its limit gets 429s",
+      "passed": true,
+      "detail": "60 served, 90 refused with 429, 0 other"
+    },
+    {
+      "name": "outage fails over with no client errors",
+      "passed": true,
+      "detail": "2000 requests, 0 client errors, 768 served by fake-b during the outage"
+    },
+    {
+      "name": "traffic returns to fake-a after the outage",
+      "passed": true,
+      "detail": "after the outage: {'fake-b': 199, 'fake-a': 474}"
+    },
+    {
+      "name": "p95 gateway overhead under 50 ms",
+      "passed": true,
+      "detail": "p50 0.6 ms, p95 2.0 ms (time added on top of provider time)"
+    },
+    {
+      "name": "ledger matches provider usage",
+      "passed": true,
+      "detail": "exact match on requests and tokens for both providers"
+    }
+  ],
+  "numbers": {
+    "rate_limit": {
+      "ok": 60,
+      "429": 90,
+      "other": 0
+    },
+    "outage": {
+      "requests": 2000,
+      "achieved_rps": 50.0,
+      "client_errors": 0,
+      "windows": {
+        "before": {
+          "requests": 500,
+          "providers": {
+            "fake-a": 480
+          },
+          "cache_hits": 20,
+          "fallbacks": 0,
+          "p50_ms": 11.2,
+          "p95_ms": 29.1,
+          "max_ms": 49.3
+        },
+        "during": {
+          "requests": 800,
+          "providers": {
+            "fake-b": 768
+          },
+          "cache_hits": 32,
+          "fallbacks": 768,
+          "p50_ms": 8.2,
+          "p95_ms": 19.2,
+          "max_ms": 212.7
+        },
+        "after": {
+          "requests": 700,
+          "providers": {
+            "fake-b": 199,
+            "fake-a": 474
+          },
+          "cache_hits": 27,
+          "fallbacks": 199,
+          "p50_ms": 7.7,
+          "p95_ms": 14.6,
+          "max_ms": 50.2
+        }
+      }
+    },
+    "gateway_overhead_ms": {
+      "p50": 0.55,
+      "p95": 2.05
+    },
+    "ledger": {
+      "by_provider": [
+        {
+          "provider": "fake-a",
+          "requests": [
+            1014,
+            1014
+          ],
+          "input_tokens": [
+            9456,
+            9456
+          ],
+          "output_tokens": [
+            16224,
+            16224
+          ]
+        },
+        {
+          "provider": "fake-b",
+          "requests": [
+            967,
+            967
+          ],
+          "input_tokens": [
+            9079,
+            9079
+          ],
+          "output_tokens": [
+            15472,
+            15472
+          ]
+        }
+      ],
+      "cost_usd": 0.051262
+    }
+  }
+}

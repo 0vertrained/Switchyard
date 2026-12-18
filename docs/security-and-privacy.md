@@ -1,0 +1,61 @@
+# Security and privacy in Phase 1
+
+What the gateway does today, and what waits for later phases. The full threat model is
+in the project plan.
+
+## Keys and access
+
+| Risk | Control | Where |
+|---|---|---|
+| Stolen key database | Only a salted SHA-256 of each 32-byte random secret is stored; the key is shown once | `keys.py` |
+| Guessing keys | Secrets are 256-bit random; comparisons are constant-time | `keys.py` |
+| Flood of made-up keys hitting the database | Missing-key lookups capped at about 50/s per replica, misses cached for 5 s | `keycache.py` |
+| Database outage turning into open access | Fails closed: unknown keys get 503, cached keys work for a grace period only | `keycache.py`, ADR 4 |
+| A key used beyond its purpose | Per-key model allowlist, rate limit and daily budget | `service.py` |
+| Budget bypass through an unpriced model | Every route target must have a price; direct calls to unpriced models are refused | `config.py`, `service.py` |
+| Admin API exposure | Off unless a token is set; constant-time token check | `admin.py` |
+| Untraceable key changes | Key creation and revocation write their audit entry in the same transaction; the database refuses UPDATE, DELETE and TRUNCATE on the audit log | `store/schema.sql` |
+
+## Requests
+
+| Risk | Control |
+|---|---|
+| Oversized bodies | Requests over 1 MB are refused before parsing (413), also without a Content-Length |
+| Overload | A cap on requests in flight (503 with `Retry-After`) |
+| A hanging provider holding connections | Connect, first-token and total timeouts per provider; circuit breakers |
+| One caller reading another's cached answer | Cache entries are keyed by the caller's key id; sensitive keys are never cached |
+| Abuse of the ledger as a write amplifier | Refused requests (bad key, limits, unknown model) are counted in metrics, not written |
+
+## Data kept
+
+| What | Kept | Never kept |
+|---|---|---|
+| Ledger (PostgreSQL) and request log (Parquet) | Key id, team, task tag, route, provider, model, tokens, cost, timings, outcome | Prompt or response text |
+| Prompt identity | A keyed hash (HMAC-SHA-256 with `SWITCHYARD_PROMPT_HASH_KEY`), so repeated prompts can be counted but a guessed prompt cannot be confirmed | The prompt |
+| Sensitive keys (`sensitive: true`) | Metadata only | Prompt hash, cached responses |
+| Metrics | Route, provider, model, outcome, reason | Key ids, teams, request ids |
+| Traces | Request and upstream-call spans | Request bodies; the collector deletes any authorization header attributes |
+
+For keys with `redact: true`, email addresses, phone numbers, US Social Security numbers
+and card-like numbers are masked before the request leaves the gateway. This is a
+regular-expression pass for common identifiers, not a full PII detector; content kept
+for evaluation in later phases goes through a proper one (Presidio) first.
+
+## Supply chain and runtime
+
+- Containers run as a non-root user; the runtime image holds the Python base, the
+  installed virtual environment and the routing configs, and no build tools.
+- Dependencies are locked (`uv.lock`) and installed with `--frozen`.
+- GitHub Actions are pinned to commit SHAs, and the checkout does not keep credentials.
+- In the local stack every port is bound to `127.0.0.1`.
+- Provider API keys come from environment variables named in the config, never from
+  the config file itself.
+
+## Not yet
+
+- TLS termination, network policy and Secret Manager arrive with the GKE deployment
+  (Phase 6). Until then, run the gateway behind a TLS-terminating proxy.
+- Rotating provider keys without a restart.
+- A per-provider concurrency cap, so a hanging provider cannot take most of the
+  gateway's in-flight slots.
+- Proper PII detection for content kept for evaluation (Phase 3).
