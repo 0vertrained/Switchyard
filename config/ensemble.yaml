@@ -53,3 +53,6 @@ pricing:
   "ollama-cloud/gemma4:31b": {input_per_mtok: 0.14, output_per_mtok: 0.40}
   "anthropic/claude-haiku-5-5": {input_per_mtok: 0.10, output_per_mtok: 0.50}
   "anthropic/claude-sonnet-5-5": {input_per_mtok: 2.00, output_per_mtok: 10.00}
+  # Priced so the eval engine can call them by name (anthropic/<model>), for comparisons.
+  "anthropic/claude-haiku-4-5": {input_per_mtok: 1.00, output_per_mtok: 5.00}
+  "anthropic/claude-opus-5-5": {input_per_mtok: 4.00, output_per_mtok: 20.00}

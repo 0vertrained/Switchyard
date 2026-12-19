@@ -5,6 +5,7 @@
     python - key          make Ensemble's key if it has none, and print it, once
     python - key --new    revoke Ensemble's key and make another
     python - status       Ensemble's key, and the calls made with it since yesterday (UTC)
+    python - evals-key M  revoke the eval engine's key and make another, for models M (a,b,c)
 
 The admin token is the container's own SWITCHYARD_ADMIN_TOKEN, so it is never on a command line.
 Each action prints one line for setup.sh: a word for what happened, then the detail.
@@ -195,6 +196,25 @@ def status() -> list[str]:
     return lines
 
 
+def evals_key(models: list[str]) -> str:
+    """The eval engine's key: only the models it compares, at most $5 a day, and no samples,
+    since eval traffic is the suite's own text."""
+    status, listing, _ = call("GET", "/admin/keys")
+    if status != 200:
+        return f"fail HTTP {status}: {said(listing)}"
+    for old in listing["data"]:
+        if old["name"] == "evals" and old["revoked_at"] is None:
+            call("POST", f"/admin/keys/{old['key_id']}/revoke")
+    status, made, _ = call(
+        "POST",
+        "/admin/keys",
+        {"name": "evals", "team": "evals", "allowed_models": models, "daily_budget_usd": 5},
+    )
+    if status != 201:
+        return f"fail HTTP {status}: {said(made)}"
+    return f"key {made['api_key']}"
+
+
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if action == "check":
@@ -203,5 +223,7 @@ if __name__ == "__main__":
         print(key(new="--new" in sys.argv[2:]))
     elif action == "status":
         print("\n".join(status()))
+    elif action == "evals-key":
+        print(evals_key([m for m in (sys.argv[2] if len(sys.argv) > 2 else "").split(",") if m]))
     else:
         print(f"fail unknown action {action!r}")
