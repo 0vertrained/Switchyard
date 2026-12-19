@@ -3,7 +3,7 @@
     switchyard-evals worker
     switchyard-evals run SUITE --models a,b,c [--grader exact] [--judge MODEL] [--cap 1.00]
     switchyard-evals report RUN_ID
-    switchyard-evals grade SUITE [--grades GRADES.jsonl] [--host 127.0.0.1] [--port 8899]
+    switchyard-evals grade SUITE [--grades GRADES.jsonl] [--order balanced] [--target 100]
     switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
 
 A suite's recorded answers, such as those Switchyard sampled from production, are run under
@@ -33,10 +33,10 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from . import activities
-from .agreement import agreement, judge_scores, read_grades
+from .agreement import agreement, hand_scores, judge_scores, read_grades
 from .agreement import report as agreement_report
 from .graders import GRADERS
-from .grading import serve
+from .grading import ORDERS, serve
 from .report import table
 from .shapes import TASK_QUEUE, RunSpec
 from .workflows import EvalRun
@@ -142,7 +142,7 @@ def latest_judge_run(suite: str) -> str | None:
 
 def _grade(args: argparse.Namespace) -> int:
     args.grades = args.grades or str(grades_for(Path(args.suite).stem))
-    server = serve(args.suite, args.grades, args.host, args.port)
+    server = serve(args.suite, args.grades, args.host, args.port, args.order, args.target)
     shown = "localhost" if args.host in ("0.0.0.0", "127.0.0.1") else args.host  # noqa: S104
     print(f"Grading {Path(args.suite).name} at http://{shown}:{args.port}  (Ctrl+C to stop)")
     print(f"Grades are saved to {args.grades} as you give them.", flush=True)
@@ -164,7 +164,7 @@ def _agreement(args: argparse.Namespace) -> int:
             return 1
     summary = json.loads((activities.run_dir(run_id) / "summary.json").read_text())
     grades = Path(args.grades) if args.grades else grades_for(summary["suite"])
-    human = {i: int(g["score"]) for i, g in read_grades(grades).items()}
+    human = hand_scores(read_grades(grades))
     if not human:
         print(f"No hand grades at {grades}. Grade some first.", file=sys.stderr)
         return 1
@@ -194,6 +194,13 @@ def main(argv: list[str] | None = None) -> int:
     grade.add_argument("--grades", help="JSON Lines; by default grades/SUITE.jsonl by the results")
     grade.add_argument("--host", default="127.0.0.1")
     grade.add_argument("--port", type=int, default=8899)
+    grade.add_argument(
+        "--order",
+        choices=ORDERS,
+        default="balanced",
+        help="balanced: one item from each task in turn (default); task: grouped; suite: as filed",
+    )
+    grade.add_argument("--target", type=int, default=100, help="how many grades to aim for")
     agree = commands.add_parser("agreement", help="a judge's scores beside your grades")
     agree.add_argument("run", help="a judge-graded run, or a suite for its newest such run")
     agree.add_argument("--grades", help="JSON Lines; by default the suite's own grades")

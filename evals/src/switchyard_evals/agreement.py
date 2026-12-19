@@ -35,6 +35,11 @@ def read_grades(path: str | Path) -> dict[str, dict[str, Any]]:
     return grades
 
 
+def hand_scores(grades: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """Each graded item's score, leaving out items the grader skipped as not judgeable."""
+    return {i: int(g["score"]) for i, g in grades.items() if g.get("score") is not None}
+
+
 def cohen_kappa(pairs: list[tuple[bool, bool]]) -> float | None:
     if not pairs:
         return None
