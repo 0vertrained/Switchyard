@@ -102,6 +102,33 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]
 
+  # The eval engine (Phase 3): started with `docker compose --profile evals up -d`.
+  temporal:
+    profiles: [evals]
+    image: temporalio/temporal:1.11.0
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    ports: ["127.0.0.1:8233:8233"]  # Temporal's web UI, to watch runs
+    volumes: ["temporal-data:/data"]
+    restart: unless-stopped
+
+  evals:
+    profiles: [evals]
+    build:
+      context: .
+      dockerfile: evals/Dockerfile
+    image: switchyard-evals:dev
+    restart: unless-stopped
+    depends_on:
+      temporal: {condition: service_started}
+      gateway: {condition: service_healthy}
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      SWITCHYARD_EVALS_URL: http://gateway:8080/v1
+      SWITCHYARD_EVALS_KEY: ${SWITCHYARD_EVALS_KEY:-}
+    # Results land in data/evals beside this file, to open with any Parquet reader.
+    volumes: ["./data/evals:/data/evals"]
+
 volumes:
   postgres-data:
   request-logs:
+  temporal-data:
