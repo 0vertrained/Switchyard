@@ -13,7 +13,8 @@ and budgets, and keeps a ledger that matches provider usage exactly under a fail
 [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, now sends its
 model calls through it, each one tagged with the agent role and run it is for.
 The eval engine (Phase 3) is under way: suites graded across models on Temporal, through
-the gateway and within a spending cap. The warehouse, the learned router, Kubernetes and
+the gateway and within a spending cap, and a judge model checked against hand grades of
+Ensemble's real answers. The warehouse, the learned router, Kubernetes and
 the self-hosted tier come after (see [Roadmap](#roadmap)).
 
 ## What it does
@@ -186,8 +187,8 @@ docs/                 architecture decisions, local stack guide, results
 
 ```bash
 make sync      # install
-make test      # 110 tests, no database needed (the eval tests start a Temporal dev server)
-make test-db   # all 120, including PostgreSQL, against the Compose database
+make test      # 116 tests, no database needed (the eval tests start a Temporal dev server)
+make test-db   # all 126, including PostgreSQL, against the Compose database
 make lint
 ```
 

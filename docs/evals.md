@@ -40,6 +40,7 @@ A suite is a `.jsonl` or `.parquet` file, one item per line or row:
 | `prompt` or `messages` | one user message, or the chat messages to send |
 | `reference` | the right answer or label; empty when only a judge can grade |
 | `task` | optional: what the item is for, sent as its task tag |
+| `answer` | optional: an answer already given, graded under the model name `recorded` without asking again |
 
 `evals/suites/smoke.jsonl` is twenty short questions with one right answer each: arithmetic, dates,
 letters, facts and a label. It is what CI runs.
@@ -49,6 +50,7 @@ letters, facts and a label. It is what CI runs.
 | Grader | Scores |
 |---|---|
 | `exact` | 1 when the answer is the reference, ignoring case, punctuation and articles |
+| `last_line` | `exact` on the answer's last non-empty line, for models that show their working first |
 | `token_f1` | the overlap of the answer's words with the reference's, from 0 to 1 |
 | `label` | 1 when the answer's first word or line is the reference label |
 | `judge` | a model scores the answer from 1 to 5 against the request and the reference, if any; 4 or more passes |
@@ -63,11 +65,42 @@ With Switchyard set up by `deploy/mac/setup.sh`:
 ```bash
 bash ~/Switchyard/deploy/mac/evals.sh                 # the smoke suite, four Claude models, $1 cap
 bash ~/Switchyard/deploy/mac/evals.sh smoke --cap 0.50
+bash ~/Switchyard/deploy/mac/evals.sh smoke --judge anthropic/claude-sonnet-5-5   # judge-graded
 ```
 
 The first time, it starts Temporal and the eval worker beside the gateway and makes the engine a key of
 its own: only the models it compares, at most $5 a day, no samples. Results are in
 `~/Switchyard/data/evals/<run>/`, and runs can be watched in Temporal's UI at http://localhost:8233.
+
+## Grading Ensemble's real answers, and checking the judge
+
+A judge is only worth its scores if they match a person's. Switchyard keeps about one in five of
+Ensemble's calls (redacted, on the Mac only), so the engine can grade real work, not only the smoke suite:
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh samples                       # Ensemble's kept calls, as a suite
+bash ~/Switchyard/deploy/mac/evals.sh grade ensemble-YYYYMMDD       # grade them by hand
+bash ~/Switchyard/deploy/mac/evals.sh judge ensemble-YYYYMMDD       # Sonnet 5.5 grades the same answers
+bash ~/Switchyard/deploy/mac/evals.sh agreement ensemble-YYYYMMDD   # how far the two match
+```
+
+- `samples` writes `data/evals/suites/ensemble-<date>.jsonl`: each kept call's messages, its task tag (the
+  agent role) and the answer Ensemble got. Calls cut short when kept, and answers that were only tool
+  calls, are left out.
+- `grade` opens a page at http://localhost:8899: one answer at a time, with the request folded above it.
+  Press 1 to 5 (the judge's own scale) and add a note if you like. Each grade is saved to
+  `data/evals/grades/<suite>.jsonl` as you give it, so you can stop and come back; the latest grade for an
+  item counts.
+- `judge` runs the suite with the model name `recorded`: nothing is asked again, the judge only grades the
+  answers the suite holds. Each judgment sends the whole request, so long agent prompts cost more; the
+  cap ($3 by default, `--cap` to change) stops it, and the summary says how many were not judged.
+- `agreement` compares the newest judge run of the suite with your grades, over the items both graded:
+  how often the scores are equal and within one, how often both pass or both fail, Cohen's kappa on
+  pass or fail (agreement beyond chance), whether the judge grades higher or lower on average, and the
+  items where the two are furthest apart, which are the ones worth reading.
+
+About a hundred hand grades make the numbers worth quoting. The same commands work on any suite with an
+`answer` column.
 
 ## Run it anywhere else
 
@@ -76,6 +109,8 @@ docker compose --profile evals up -d --build           # Temporal and a worker, 
 docker compose exec evals switchyard-evals run /app/suites/smoke.jsonl \
   --models anthropic/claude-haiku-5-5,anthropic/claude-sonnet-5-5 --cap 1
 docker compose exec evals switchyard-evals report <run id>
+docker compose run --rm -p 127.0.0.1:8899:8899 evals switchyard-evals grade SUITE --host 0.0.0.0
+docker compose exec evals switchyard-evals agreement SUITE
 ```
 
 The worker needs `SWITCHYARD_EVALS_KEY`, a gateway key allowed to call the models under test. Without
@@ -87,13 +122,14 @@ Compose stack.
 
 `evals/tests` runs whole runs on a real Temporal dev server, with fake models: four models finish; the cap
 stops new calls and the cut falls evenly across models; a call that fails for good is recorded and the run
-goes on; a judge grades; and a worker killed with calls in flight is replaced by another that finishes the
-run with every answer paid for once. CI also runs the smoke suite through the real gateway.
+goes on; a judge grades; recorded answers are judged without a single call to a model; and a worker killed
+with calls in flight is replaced by another that finishes the run with every answer paid for once. The
+agreement numbers are checked against hand-worked cases, and the grading page's API against a live server.
+CI also runs the smoke suite through the real gateway.
 
 ## Still to come in this phase
 
-- A suite built from the samples Switchyard keeps from Ensemble's runs, a small page to grade about a
-  hundred of them by hand, and the judge's agreement with those grades.
+- About a hundred hand grades of Ensemble's answers, and the judge's agreement with them, written up.
 - Provider batch APIs, for suites big enough that half-price batch calls matter.
 - Results in Cloud Storage and BigQuery arrive with the warehouse (Phase 4); for now they stay as Parquet
   in the run's folder.
