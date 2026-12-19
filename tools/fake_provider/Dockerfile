@@ -7,6 +7,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY gateway/pyproject.toml gateway/pyproject.toml
 COPY tools/fake_provider/pyproject.toml tools/fake_provider/pyproject.toml
+COPY evals/pyproject.toml evals/pyproject.toml
 RUN uv sync --frozen --no-dev --no-install-workspace --package switchyard-fake-provider
 COPY tools/fake_provider/src tools/fake_provider/src
 RUN uv sync --frozen --no-dev --no-editable --package switchyard-fake-provider

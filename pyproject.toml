@@ -8,6 +8,7 @@ requires-python = ">=3.12"
 dependencies = [
     "switchyard-gateway",
     "switchyard-fake-provider",
+    "switchyard-evals",
 ]
 
 [tool.uv]
@@ -16,9 +17,10 @@ package = false
 [tool.uv.sources]
 switchyard-gateway = { workspace = true }
 switchyard-fake-provider = { workspace = true }
+switchyard-evals = { workspace = true }
 
 [tool.uv.workspace]
-members = ["gateway", "tools/fake_provider"]
+members = ["gateway", "tools/fake_provider", "evals"]
 
 [dependency-groups]
 dev = [
@@ -32,7 +34,7 @@ load = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["gateway/tests"]
+testpaths = ["gateway/tests", "evals/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
