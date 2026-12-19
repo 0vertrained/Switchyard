@@ -3,6 +3,13 @@
     switchyard-evals worker
     switchyard-evals run SUITE --models a,b,c [--grader exact] [--judge MODEL] [--cap 1.00]
     switchyard-evals report RUN_ID
+    switchyard-evals grade SUITE [--grades GRADES.jsonl] [--host 127.0.0.1] [--port 8899]
+    switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
+
+A suite's recorded answers, such as those Switchyard sampled from production, are run under
+the model name "recorded": graded, never asked for again. Grade some by hand with `grade`,
+have a judge grade them with `run SUITE --models recorded --grader judge --judge MODEL`, and
+`agreement` says how far the judge's scores match yours.
 
 Settings come from the environment:
     TEMPORAL_ADDRESS          where Temporal is (default localhost:7233)
@@ -26,7 +33,10 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from . import activities
+from .agreement import agreement, judge_scores, read_grades
+from .agreement import report as agreement_report
 from .graders import GRADERS
+from .grading import serve
 from .report import table
 from .shapes import TASK_QUEUE, RunSpec
 from .workflows import EvalRun
@@ -115,6 +125,55 @@ def _report(run_id: str) -> int:
     return 0
 
 
+def grades_for(suite: str) -> Path:
+    """Where a suite's hand grades are kept unless --grades says otherwise."""
+    return activities.results_root() / "grades" / f"{suite}.jsonl"
+
+
+def latest_judge_run(suite: str) -> str | None:
+    """The newest finished judge-graded run of a suite, by its run id."""
+    runs = []
+    for summary in activities.results_root().glob(f"{suite}-*/summary.json"):
+        data = json.loads(summary.read_text())
+        if data.get("suite") == suite and data.get("grader") == "judge":
+            runs.append(data["run_id"])
+    return max(runs, default=None)  # run ids sort by their start time
+
+
+def _grade(args: argparse.Namespace) -> int:
+    args.grades = args.grades or str(grades_for(Path(args.suite).stem))
+    server = serve(args.suite, args.grades, args.host, args.port)
+    shown = "localhost" if args.host in ("0.0.0.0", "127.0.0.1") else args.host  # noqa: S104
+    print(f"Grading {Path(args.suite).name} at http://{shown}:{args.port}  (Ctrl+C to stop)")
+    print(f"Grades are saved to {args.grades} as you give them.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def _agreement(args: argparse.Namespace) -> int:
+    run_id = args.run
+    if not (activities.run_dir(run_id) / "summary.json").exists():
+        run_id = latest_judge_run(args.run)
+        if not run_id:
+            print(f"No finished judge-graded run of {args.run}.", file=sys.stderr)
+            return 1
+    summary = json.loads((activities.run_dir(run_id) / "summary.json").read_text())
+    grades = Path(args.grades) if args.grades else grades_for(summary["suite"])
+    human = {i: int(g["score"]) for i, g in read_grades(grades).items()}
+    if not human:
+        print(f"No hand grades at {grades}. Grade some first.", file=sys.stderr)
+        return 1
+    results = activities.run_dir(run_id) / "results.parquet"
+    print(f"Run {run_id}, judged by {summary['judge_model'] or 'no judge'}; grades from {grades}.")
+    print(agreement_report(agreement(human, judge_scores(results, args.model))))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="switchyard-evals", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -130,6 +189,15 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--no-wait", action="store_true")
     report = commands.add_parser("report", help="print a finished run's summary")
     report.add_argument("run_id")
+    grade = commands.add_parser("grade", help="a web page to grade a suite's answers by hand")
+    grade.add_argument("suite")
+    grade.add_argument("--grades", help="JSON Lines; by default grades/SUITE.jsonl by the results")
+    grade.add_argument("--host", default="127.0.0.1")
+    grade.add_argument("--port", type=int, default=8899)
+    agree = commands.add_parser("agreement", help="a judge's scores beside your grades")
+    agree.add_argument("run", help="a judge-graded run, or a suite for its newest such run")
+    agree.add_argument("--grades", help="JSON Lines; by default the suite's own grades")
+    agree.add_argument("--model", default="recorded", help="whose answers to compare")
     args = parser.parse_args(argv)
     if args.command == "worker":
         asyncio.run(_worker())
@@ -137,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "run":
         args.suite = os.path.abspath(args.suite)  # the worker may run elsewhere in the tree
         return asyncio.run(_run(args))
+    if args.command == "grade":
+        return _grade(args)
+    if args.command == "agreement":
+        return _agreement(args)
     return _report(args.run_id)
 
 
