@@ -6,6 +6,8 @@ A suite is a Parquet or JSON Lines file with one item per row:
     messages    the chat messages to send, as a list of {"role", "content"}, or a JSON string of one
     reference   the right answer, or the right label; empty when only a judge can grade it
     task        optional: what the item is for, such as ensemble.reviewer.review
+    answer      optional: an answer already given, such as the one in production, which the
+                model name "recorded" stands for in a run, to grade it without asking again
 
 A plain "prompt" column can stand in for messages: it becomes one user message.
 """
@@ -27,6 +29,7 @@ class Item:
     messages: list[dict[str, str]]
     reference: str = ""
     task: str = ""
+    answer: str = ""
 
 
 @dataclass
@@ -52,6 +55,7 @@ def _item(row: dict[str, Any], number: int) -> Item:
         messages=[{"role": str(m["role"]), "content": str(m["content"])} for m in messages],
         reference=str(row.get("reference") or ""),
         task=str(row.get("task") or ""),
+        answer=str(row.get("answer") or ""),
     )
 
 
@@ -80,6 +84,7 @@ def save_suite(suite: Suite, path: str | Path) -> Path:
             "messages": [json.dumps(i.messages) for i in suite.items],
             "reference": [i.reference for i in suite.items],
             "task": [i.task for i in suite.items],
+            "answer": [i.answer for i in suite.items],
         }
     )
     pq.write_table(table, path)

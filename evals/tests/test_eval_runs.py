@@ -191,3 +191,22 @@ async def test_a_killed_worker_is_replaced_without_paying_again(env, suite, monk
     assert paid_before == 5
     assert sum(calls.values()) == 12 and all(count == 1 for count in calls.values())
     assert all(m["answered"] == 6 for m in summary["models"])
+
+
+async def test_recorded_answers_are_graded_without_asking_again(env, tmp_path, monkeypatch) -> None:
+    calls: Counter[tuple[str, str]] = Counter()
+    models = FakeModels(calls)
+    use(models, monkeypatch)
+    suite = tmp_path / "recorded.jsonl"
+    suite.write_text(
+        "\n".join(json.dumps({**q, "answer": "4" if q["id"] == "q2" else "?"}) for q in QUESTIONS)
+    )
+    spec = RunSpec(
+        "recorded", str(suite), ["recorded"], grader="judge", judge_model="judge", cap_usd=5.0
+    )
+    summary = await run(env, spec, f"q-{uuid.uuid4()}")
+
+    assert not calls, "no model is asked for an answer the suite already holds"
+    recorded = summary["models"][0]
+    assert recorded["answered"] == 6 and recorded["cost_usd"] == 0.0
+    assert recorded["pass_rate"] == pytest.approx(1 / 6) and recorded["judge_cost_usd"] > 0

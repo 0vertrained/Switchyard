@@ -30,6 +30,8 @@ models_factory: Callable[[], Models] = Gateway
 _models: Models | None = None
 _suites: dict[tuple[str, float], Suite] = {}
 HEARTBEAT_EVERY = 5.0
+# The model name for the answers a suite already holds: graded, never asked for again.
+RECORDED = "recorded"
 
 
 def results_root() -> Path:
@@ -106,6 +108,20 @@ async def answer_item(call: ItemCall) -> Answered:
     if kept is not None:
         return Answered(call.item_id, call.model, kept["ok"], kept["cost_usd"], kept["error"], True)
     item = _suite(call.suite_path).by_id()[call.item_id]
+    if call.model == RECORDED:
+        ok = bool(item.answer)
+        _write(
+            path,
+            {
+                "ok": ok,
+                "error": "" if ok else "the item has no recorded answer",
+                "text": item.answer,
+                "cost_usd": 0.0,
+                "provider": "recorded",
+                "answered_by": "recorded",
+            },
+        )
+        return Answered(call.item_id, call.model, ok, 0.0, "" if ok else "no recorded answer")
     try:
         reply = await _beating(
             _models_client().complete(
