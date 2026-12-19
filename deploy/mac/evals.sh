@@ -13,6 +13,12 @@
 #                                                              a judge grades the same answers (Sonnet 5.5 by default)
 #   bash ~/Switchyard/deploy/mac/evals.sh agreement SUITE        how far the judge's grades match yours
 #
+# Catching a change that makes answers worse:
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh baseline RUN           keep a finished run as its suite's baseline
+#   bash ~/Switchyard/deploy/mac/evals.sh gate RUN [--max-drop 0.05] [--max-cost-rise 0.2]
+#                                                              fail if RUN does worse than that baseline
+#
 # The first time, it starts Temporal and the eval worker beside the gateway, and makes the eval
 # engine a gateway key of its own: only the models it is asked for, at most $5 a day, no samples
 # kept. Results are written to data/evals/<run>/ as results.parquet and summary.json, and runs
@@ -35,6 +41,16 @@ LIMIT="200"
 ACTION="run"
 case "${1:-}" in
   samples | grade | judge | agreement) ACTION="$1"; shift ;;
+  baseline | gate)
+    # Both read a finished run's folder; no worker or key needed. Options go to the command.
+    ACTION="$1"
+    shift
+    [ -n "${1:-}" ] && [ "${1#-}" = "$1" ] || { echo "Name a run, such as smoke-20261219-101500-ab12." >&2; exit 2; }
+    [ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
+    docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml --profile evals build --quiet evals
+    exec docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml --profile evals \
+      run --rm --no-deps -T evals switchyard-evals "$ACTION" "$@"
+    ;;
 esac
 SUITE=""
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
@@ -47,7 +63,7 @@ while [ $# -gt 0 ]; do
     --models) MODELS="${2:?--models needs a list}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
-    -h | --help) sed -n '2,22p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,28p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
