@@ -5,11 +5,17 @@
     switchyard-evals report RUN_ID
     switchyard-evals grade SUITE [--grades GRADES.jsonl] [--host 127.0.0.1] [--port 8899]
     switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
+    switchyard-evals baseline RUN_ID
+    switchyard-evals gate RUN_ID [--baseline RUN_ID_OR_FILE] [--max-drop 0.05] [--max-cost-rise 0.2]
 
 A suite's recorded answers, such as those Switchyard sampled from production, are run under
 the model name "recorded": graded, never asked for again. Grade some by hand with `grade`,
 have a judge grade them with `run SUITE --models recorded --grader judge --judge MODEL`, and
 `agreement` says how far the judge's scores match yours.
+
+`baseline` keeps a finished run as the one later runs of its suite are measured against, and
+`gate` fails (exit 1) when a run does worse than that baseline, or says it cannot tell (exit 3)
+when the two share too few items.
 
 Settings come from the environment:
     TEMPORAL_ADDRESS          where Temporal is (default localhost:7233)
@@ -35,6 +41,8 @@ from temporalio.worker import Worker
 from . import activities
 from .agreement import agreement, judge_scores, read_grades
 from .agreement import report as agreement_report
+from .gate import EXIT_CODES, GateError, Limits, baseline_path, compare, read_rows, save_baseline
+from .gate import report as gate_report
 from .graders import GRADERS
 from .grading import serve
 from .report import table
@@ -174,6 +182,59 @@ def _agreement(args: argparse.Namespace) -> int:
     return 0
 
 
+def _baseline(run_id: str) -> int:
+    try:
+        saved = save_baseline(activities.results_root(), activities.run_dir(run_id))
+    except GateError as err:
+        print(f"Cannot keep {run_id} as a baseline: {err}.", file=sys.stderr)
+        return 1
+    print(f"Run {run_id} is now the baseline for its suite and grader: {saved}")
+    return 0
+
+
+def _baseline_rows(given: str | None, run_rows: list[dict]) -> list[dict] | None:
+    """The baseline named by --baseline (a run id or a results file), or else the one kept
+    for the run's suite and grader."""
+    if given:
+        for path in (activities.run_dir(given) / "results.parquet", Path(given)):
+            if path.is_file():
+                return read_rows(path)
+        return None
+    suite, grader = run_rows[0]["suite"], run_rows[0]["grader"]
+    path = baseline_path(activities.results_root(), suite, grader)
+    return read_rows(path) if path.exists() else None
+
+
+def _gate(args: argparse.Namespace) -> int:
+    results = activities.run_dir(args.run_id) / "results.parquet"
+    if not results.exists():
+        print(
+            f"No results at {results}: the run has not finished, or is elsewhere.", file=sys.stderr
+        )
+        return 2
+    rows = read_rows(results)
+    baseline = _baseline_rows(args.baseline, rows) if rows else None
+    if baseline is None:
+        where = args.baseline or "kept for this suite; keep one with `switchyard-evals baseline`"
+        print(f"No baseline found ({where}).", file=sys.stderr)
+        return 2
+    limits = Limits(
+        max_drop=args.max_drop,
+        max_failure_rise=args.max_failure_rise,
+        max_cost_rise=args.max_cost_rise,
+        min_items=args.min_items,
+    )
+    models = [m.strip() for m in args.models.split(",") if m.strip()] if args.models else None
+    try:
+        result = compare(baseline, rows, limits, models)
+    except GateError as err:
+        print(f"Cannot gate {args.run_id}: {err}.", file=sys.stderr)
+        return 2
+    (activities.run_dir(args.run_id) / "gate.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(gate_report(result))
+    return EXIT_CODES[result["verdict"]]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="switchyard-evals", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -198,6 +259,16 @@ def main(argv: list[str] | None = None) -> int:
     agree.add_argument("run", help="a judge-graded run, or a suite for its newest such run")
     agree.add_argument("--grades", help="JSON Lines; by default the suite's own grades")
     agree.add_argument("--model", default="recorded", help="whose answers to compare")
+    keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
+    keep.add_argument("run_id")
+    gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
+    gate.add_argument("run_id")
+    gate.add_argument("--baseline", help="a run id or results file; by default the one kept")
+    gate.add_argument("--models", help="comma-separated; by default every model in the baseline")
+    gate.add_argument("--max-drop", type=float, default=0.05, help="the largest fall in score")
+    gate.add_argument("--max-failure-rise", type=float, default=0.05)
+    gate.add_argument("--max-cost-rise", type=float, help="such as 0.2 for 20%%; off by default")
+    gate.add_argument("--min-items", type=int, default=10)
     args = parser.parse_args(argv)
     if args.command == "worker":
         asyncio.run(_worker())
@@ -209,6 +280,10 @@ def main(argv: list[str] | None = None) -> int:
         return _grade(args)
     if args.command == "agreement":
         return _agreement(args)
+    if args.command == "baseline":
+        return _baseline(args.run_id)
+    if args.command == "gate":
+        return _gate(args)
     return _report(args.run_id)
 
 
