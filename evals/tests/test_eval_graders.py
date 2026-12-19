@@ -45,3 +45,10 @@ def test_the_judge_sees_the_reference_only_when_there_is_one() -> None:
     with_ref = graders.judge_messages(request, "Canberra", "Canberra")[1]["content"]
     without = graders.judge_messages(request, "", "Canberra")[1]["content"]
     assert "reference answer" in with_ref and "reference answer" not in without
+
+
+def test_last_line_reads_past_shown_working() -> None:
+    working = 'Spelling "necessary" backwards: y-r-a-s-s-e-c-e-n\n\nyrassecen'
+    assert graders.exact(working, "yrassecen") == 0.0
+    assert graders.last_line(working, "yrassecen") == 1.0
+    assert graders.last_line("", "x") == 0.0

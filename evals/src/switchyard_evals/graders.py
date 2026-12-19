@@ -1,6 +1,8 @@
 """Graders: how an answer is scored against its item, from 0 to 1.
 
     exact      1 when the answer, normalized, is the reference, normalized
+    last_line  the same, on the answer's last line alone, for models that show their working
+               before the answer even when told not to
     token_f1   the overlap of the answer's words with the reference's (SQuAD's F1)
     label      1 when the answer's first word or line is the reference label
     judge      a model reads the item, the reference if there is one, and the answer, and scores
@@ -18,7 +20,7 @@ import string
 from collections import Counter
 from dataclasses import dataclass
 
-GRADERS = ("exact", "token_f1", "label", "judge")
+GRADERS = ("exact", "last_line", "token_f1", "label", "judge")
 PASS_SCORE = 4
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b")
@@ -32,6 +34,11 @@ def normalize(text: str) -> str:
 
 def exact(answer: str, reference: str) -> float:
     return 1.0 if normalize(answer) == normalize(reference) else 0.0
+
+
+def last_line(answer: str, reference: str) -> float:
+    lines = [line for line in answer.strip().splitlines() if line.strip()]
+    return exact(lines[-1], reference) if lines else 0.0
 
 
 def token_f1(answer: str, reference: str) -> float:
@@ -52,7 +59,7 @@ def label(answer: str, reference: str) -> float:
     return 1.0 if first == want or (first.split()[:1] == [want]) else 0.0
 
 
-SCORERS = {"exact": exact, "token_f1": token_f1, "label": label}
+SCORERS = {"exact": exact, "last_line": last_line, "token_f1": token_f1, "label": label}
 
 
 @dataclass(frozen=True)
