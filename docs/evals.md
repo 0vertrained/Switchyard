@@ -87,10 +87,31 @@ bash ~/Switchyard/deploy/mac/evals.sh agreement ensemble-YYYYMMDD   # how far th
 - `samples` writes `data/evals/suites/ensemble-<date>.jsonl`: each kept call's messages, its task tag (the
   agent role) and the answer Ensemble got. Calls cut short when kept, and answers that were only tool
   calls, are left out.
-- `grade` opens a page at http://localhost:8899: one answer at a time, with the request folded above it.
-  Press 1 to 5 (the judge's own scale) and add a note if you like. Each grade is saved to
-  `data/evals/grades/<suite>.jsonl` as you give it, so you can stop and come back; the latest grade for an
-  item counts.
+- `grade` opens a page at http://localhost:8899: one answer at a time. The message the answer replies to
+  is open above it; the system prompt and earlier turns are folded, to open only when the answer's form or
+  the role's rules matter. Press 1 to 5 (the judge's own scale), S to skip an answer you cannot judge
+  without facts you lack, and N to add a note. Each grade is saved to `data/evals/grades/<suite>.jsonl` as
+  you give it, so you can stop and come back; the latest grade for an item counts, and skips are left out
+  of the judge check.
+- Items come one from each agent role in turn (`--order balanced`), so stopping at the target (`--target`,
+  100) still covers every role about evenly. `--order task` shows one role at a time instead, which is
+  quicker to grade but leaves later roles short if you stop early. The page counts toward the target and,
+  after a few grades, says about how long is left.
+- The page never shows the judge's scores, and nothing is filled in for you. The hand grades are the
+  check on the judge; a grade nudged by a suggestion would measure the suggestion instead.
+
+How to grade, which the page shows too:
+
+1. Read the last message, then the answer. Open the system prompt only when the answer's form or the
+   role's rules matter, such as a reply that must be JSON.
+2. Decide pass or fail first: would you let this answer through as it is? Yes is 4 or 5; no is 1 to 3.
+3. Then pick within: 5 nothing you would change; 4 small lapses that would not mislead anyone or break
+   anything; 3 the core is right but something real needs fixing; 2 mostly wrong, or the wrong form;
+   1 wrong, empty, or a refusal without reason.
+4. Grade the answer, not its length or effort. A short right answer is a 5.
+5. Skip (S) rather than guess when you cannot tell whether it is right.
+6. Note only where you hesitated, such as why a 3 and not a 4.
+7. Do not look at the judge's scores until you are done.
 - `judge` runs the suite with the model name `recorded`: nothing is asked again, the judge only grades the
   answers the suite holds. Each judgment sends the whole request, so long agent prompts cost more; the
   cap ($3 by default, `--cap` to change) stops it, and the summary says how many were not judged.

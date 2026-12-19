@@ -162,7 +162,7 @@ gateway/              the gateway service (Python, FastAPI)
   tests/              109 tests: units, API end to end, OpenAI SDK, Anthropic, sessions, PostgreSQL
 evals/                the eval engine: suites, graders, the Temporal workflow, a CLI
   suites/             smoke.jsonl, twenty questions with one right answer each
-  tests/              22 tests, whole runs on a Temporal dev server among them
+  tests/              31 tests, whole runs on a Temporal dev server among them
 tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down on cue
 config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
@@ -188,8 +188,8 @@ docs/                 architecture decisions, local stack guide, results
 
 ```bash
 make sync      # install
-make test      # 127 tests, no database needed (the eval tests start a Temporal dev server)
-make test-db   # all 137, including PostgreSQL, against the Compose database
+make test      # 130 tests, no database needed (the eval tests start a Temporal dev server)
+make test-db   # all 140, including PostgreSQL, against the Compose database
 make lint
 ```
 
