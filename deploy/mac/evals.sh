@@ -9,6 +9,7 @@
 #
 #   bash ~/Switchyard/deploy/mac/evals.sh samples [--limit 200]  Ensemble's sampled calls, as a suite
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE            grade its answers by hand at http://localhost:8899
+#                                [--target 100] [--order balanced|task|suite]  one role at a time with task
 #   bash ~/Switchyard/deploy/mac/evals.sh judge SUITE [--judge MODEL] [--cap 3.00]
 #                                                              a judge grades the same answers (Sonnet 5.5 by default)
 #   bash ~/Switchyard/deploy/mac/evals.sh agreement SUITE        how far the judge's grades match yours
@@ -31,6 +32,8 @@ JUDGE=""
 GRADER="exact"
 CAP=""
 LIMIT="200"
+TARGET="100"
+ORDER="balanced"
 
 ACTION="run"
 case "${1:-}" in
@@ -47,7 +50,9 @@ while [ $# -gt 0 ]; do
     --models) MODELS="${2:?--models needs a list}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
-    -h | --help) sed -n '2,22p' "$HERE/evals.sh"; exit 0 ;;
+    --target) TARGET="${2:?--target needs a number}"; shift ;;
+    --order) ORDER="${2:?--order needs balanced, task or suite}"; shift ;;
+    -h | --help) sed -n '2,23p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -155,7 +160,7 @@ case "$ACTION" in
     if command -v open > /dev/null; then (sleep 4; open "$url") > /dev/null 2>&1 & fi
     # A container of its own, gone when you stop it; grades are saved as you give them.
     compose run --rm --no-deps -p "127.0.0.1:$port:8899" evals \
-      switchyard-evals grade "$path" --host 0.0.0.0 --port 8899
+      switchyard-evals grade "$path" --host 0.0.0.0 --port 8899 --target "$TARGET" --order "$ORDER"
     ;;
 
   judge)
