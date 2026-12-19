@@ -106,9 +106,18 @@ services:
   temporal:
     profiles: [evals]
     image: temporalio/temporal:1.11.0
-    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    # The database lives in the image's own home folder: the server runs as an unprivileged user,
+    # and a volume mounted there starts out owned by it. A volume at a new path, such as /data,
+    # starts out owned by root, and the server cannot create its database.
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/home/temporal/temporal.db"]
     ports: ["127.0.0.1:8233:8233"]  # Temporal's web UI, to watch runs
-    volumes: ["temporal-data:/data"]
+    volumes: ["temporal-state:/home/temporal"]
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
     restart: unless-stopped
 
   evals:
@@ -119,7 +128,7 @@ services:
     image: switchyard-evals:dev
     restart: unless-stopped
     depends_on:
-      temporal: {condition: service_started}
+      temporal: {condition: service_healthy}
       gateway: {condition: service_healthy}
     environment:
       TEMPORAL_ADDRESS: temporal:7233
@@ -131,4 +140,4 @@ services:
 volumes:
   postgres-data:
   request-logs:
-  temporal-data:
+  temporal-state:

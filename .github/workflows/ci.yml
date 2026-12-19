@@ -83,11 +83,21 @@ jobs:
       # the gateway, results as Parquet, and the run in the gateway's ledger.
       - name: Eval smoke test
         run: uv run python scripts/eval_smoke.py
-      - name: Build the eval worker's image
-        run: docker compose --profile evals build evals
+      # The same, the way the Mac runs it: Temporal and the worker in Compose, the run started
+      # inside the worker's container.
+      - name: Eval worker in Compose
+        run: |
+          mkdir -p data/evals && chmod 777 data/evals
+          key=$(curl -sf localhost:8080/admin/keys -H "Authorization: Bearer local-admin-token" \
+            -H 'Content-Type: application/json' \
+            -d '{"name": "compose-evals", "team": "evals", "allowed_models": ["default"]}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["api_key"])')
+          SWITCHYARD_EVALS_KEY="$key" docker compose --profile evals up -d --build --wait temporal evals
+          docker compose --profile evals exec -T evals \
+            switchyard-evals run /app/suites/smoke.jsonl --models default --cap 0.5
       - name: Gateway logs
         if: failure()
-        run: docker compose logs gateway fake-a fake-b postgres
+        run: docker compose --profile evals logs gateway fake-a fake-b postgres temporal evals
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
