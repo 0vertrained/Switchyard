@@ -9,8 +9,9 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from switchyard_evals.agreement import agreement, cohen_kappa, read_grades
-from switchyard_evals.grading import serve
+from switchyard_evals.agreement import agreement, cohen_kappa, hand_scores, read_grades
+from switchyard_evals.grading import ordered, serve
+from switchyard_evals.suites import Item
 
 
 def test_kappa_is_one_for_full_agreement_and_zero_for_chance() -> None:
@@ -68,6 +69,73 @@ def test_the_grading_page_saves_each_grade_as_it_is_given(tmp_path: Path) -> Non
         status, saved = _call(base + "/api/grade", {"id": "x1", "score": 4, "note": "fine"})
         assert status == 200 and saved["graded"] == 1
         assert read_grades(grades)["x1"]["note"] == "fine"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_skipped_items_are_left_out_of_the_judge_check() -> None:
+    grades = {"a": {"id": "a", "score": 4}, "b": {"id": "b", "score": None, "skip": True}}
+    assert hand_scores(grades) == {"a": 4}
+
+
+def test_a_balanced_order_takes_one_item_from_each_task_in_turn() -> None:
+    items = [
+        Item(id=f"{task}{n}", messages=[{"role": "user", "content": "x"}], task=task)
+        for task, n in [
+            ("planner", 1),
+            ("planner", 2),
+            ("planner", 3),
+            ("coder", 1),
+            ("reviewer", 1),
+        ]
+    ]
+    assert [i.id for i in ordered(items)] == [
+        "coder1",
+        "planner1",
+        "reviewer1",
+        "planner2",
+        "planner3",
+    ]
+    assert [i.id for i in ordered(items, "task")] == [
+        "coder1",
+        "planner1",
+        "planner2",
+        "planner3",
+        "reviewer1",
+    ]
+    assert ordered(items, "suite") == items
+    with pytest.raises(ValueError):
+        ordered(items, "random")
+
+
+def test_the_grading_page_takes_skips_and_counts_them_apart(tmp_path: Path) -> None:
+    suite = tmp_path / "s.jsonl"
+    suite.write_text(
+        "\n".join(
+            json.dumps({"id": f"x{n}", "prompt": "Say hi", "answer": "hi", "task": t})
+            for n, t in enumerate(["a", "a", "b"])
+        )
+        + "\n"
+    )
+    grades = tmp_path / "grades.jsonl"
+    server = serve(str(suite), str(grades), port=0, target=2)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, items = _call(base + "/api/items")
+        assert status == 200 and items["target"] == 2
+        assert [i["id"] for i in items["items"]] == ["x0", "x2", "x1"]  # balanced: a, b, a
+        assert _call(base + "/api/grade", {"id": "x0", "score": True})[0] == 400
+        status, saved = _call(base + "/api/grade", {"id": "x0", "skip": True})
+        assert status == 200 and saved == {**saved, "graded": 0, "skipped": 1}
+        assert saved["grade"]["score"] is None
+        status, saved = _call(base + "/api/grade", {"id": "x2", "score": 5})
+        assert saved["graded"] == 1 and saved["skipped"] == 1
+        # Grading a skipped item later replaces the skip.
+        status, saved = _call(base + "/api/grade", {"id": "x0", "score": 2})
+        assert saved["graded"] == 2 and saved["skipped"] == 0
+        assert hand_scores(read_grades(grades)) == {"x0": 2, "x2": 5}
     finally:
         server.shutdown()
         server.server_close()
