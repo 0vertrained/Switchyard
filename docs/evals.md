@@ -102,6 +102,39 @@ bash ~/Switchyard/deploy/mac/evals.sh agreement ensemble-YYYYMMDD   # how far th
 About a hundred hand grades make the numbers worth quoting. The same commands work on any suite with an
 `answer` column.
 
+## Regression gates
+
+A change to a route, a prompt or a model should not quietly make answers worse. Keep a good run as the
+suite's baseline, then gate later runs of the same suite against it:
+
+```bash
+switchyard-evals baseline smoke-20261219-101500-ab12       # keep this run as smoke's baseline
+switchyard-evals gate smoke-20261220-093000-cd34           # exit 0 pass, 1 fail, 3 cannot tell
+switchyard-evals gate RUN --baseline OTHER_RUN --max-drop 0.03 --max-cost-rise 0.2
+```
+
+On the Mac: `bash ~/Switchyard/deploy/mac/evals.sh baseline RUN` and `evals.sh gate RUN`, with the same
+options.
+
+The gate sets the run beside the baseline model by model, over the items both runs tried (items the cap
+left out are not compared), and fails when:
+
+| Check | Fails when |
+|---|---|
+| score | the mean score fell by more than `--max-drop` (0.05), and the whole 95% interval of the change is below zero |
+| failures | the share of failed calls rose by more than `--max-failure-rise` (0.05) |
+| cost | the cost of the items both answered rose by more than `--max-cost-rise`, if one is set |
+| missing | a model in the baseline is not in the run (`--models` picks which to check) |
+
+Because each item is compared with itself, the noise of which items are hard cancels out, and the interval
+comes from a paired bootstrap. A fall past the tolerance that chance could explain passes; a model whose
+whole interval is above zero is marked better. With fewer than `--min-items` (10) items in common the gate
+says it cannot tell. A run of another suite, or graded another way, is refused: its scores are a different
+measure. The verdict and every number behind it are written to the run's folder as `gate.json`.
+
+A baseline is kept per suite and grader in `data/evals/baselines/`, as a copy of the run's results with a
+note of which run it was, so the run's own folder can be cleared away.
+
 ## Run it anywhere else
 
 ```bash
@@ -111,6 +144,8 @@ docker compose exec evals switchyard-evals run /app/suites/smoke.jsonl \
 docker compose exec evals switchyard-evals report <run id>
 docker compose run --rm -p 127.0.0.1:8899:8899 evals switchyard-evals grade SUITE --host 0.0.0.0
 docker compose exec evals switchyard-evals agreement SUITE
+docker compose exec evals switchyard-evals baseline <run id>
+docker compose exec evals switchyard-evals gate <run id>
 ```
 
 The worker needs `SWITCHYARD_EVALS_KEY`, a gateway key allowed to call the models under test. Without
@@ -125,7 +160,9 @@ stops new calls and the cut falls evenly across models; a call that fails for go
 goes on; a judge grades; recorded answers are judged without a single call to a model; and a worker killed
 with calls in flight is replaced by another that finishes the run with every answer paid for once. The
 agreement numbers are checked against hand-worked cases, and the grading page's API against a live server.
-CI also runs the smoke suite through the real gateway.
+The gate is checked on runs with a real drop, a drop within the tolerance, a drop chance could explain,
+more failed calls, dearer answers, items the cap left out, a missing model and a different suite, and its
+commands on their exit codes. CI also runs the smoke suite through the real gateway.
 
 ## Still to come in this phase
 
