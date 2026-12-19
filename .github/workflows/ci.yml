@@ -79,6 +79,12 @@ jobs:
         run: >-
           uv run python scripts/drill.py --rps 30 --duration 30 --outage hang
           --report drill-report-hang.json
+      # The eval engine end to end: a Temporal dev server and a worker, the smoke suite through
+      # the gateway, results as Parquet, and the run in the gateway's ledger.
+      - name: Eval smoke test
+        run: uv run python scripts/eval_smoke.py
+      - name: Build the eval worker's image
+        run: docker compose --profile evals build evals
       - name: Gateway logs
         if: failure()
         run: docker compose logs gateway fake-a fake-b postgres

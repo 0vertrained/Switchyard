@@ -1,6 +1,6 @@
 # Common tasks. Run `make help` for the list.
 
-.PHONY: help sync lint fmt test test-db up down logs drill drill-hang load fake-a fake-b run
+.PHONY: help sync lint fmt test test-db up down logs drill drill-hang eval-smoke load fake-a fake-b run
 
 # A separate database: the PostgreSQL tests drop and recreate their tables.
 TEST_DB_URL ?= postgresql://switchyard:switchyard-local-only@127.0.0.1:5432/switchyard_test
@@ -41,6 +41,9 @@ drill: ## Phase 1 failure drill: rate limits, failover, ledger reconciliation
 
 drill-hang: ## The same drill, with the primary provider hanging instead of failing
 	uv run python scripts/drill.py --outage hang --report drill-report-hang.json
+
+eval-smoke: ## The eval engine's smoke test against the running stack (Phase 3)
+	uv run python scripts/eval_smoke.py
 
 load: ## Locust at 100 requests/s for 2 minutes (set SWITCHYARD_API_KEY first)
 	uv run --group load locust -f scripts/locustfile.py --host http://127.0.0.1:8080 \

@@ -1,0 +1,20 @@
+{"id": "add", "prompt": "What is 17 + 25? Reply with the number only.", "reference": "42"}
+{"id": "multiply", "prompt": "What is 12 times 13? Reply with the number only.", "reference": "156"}
+{"id": "divide", "prompt": "What is 144 divided by 12? Reply with the number only.", "reference": "12"}
+{"id": "square-root", "prompt": "What is the square root of 169? Reply with the number only.", "reference": "13"}
+{"id": "next-prime", "prompt": "What is the smallest prime number greater than 89? Reply with the number only.", "reference": "97"}
+{"id": "roman", "prompt": "What is the Roman numeral XLII as an ordinary number? Reply with the number only.", "reference": "42"}
+{"id": "minutes", "prompt": "How many minutes are in 3 hours? Reply with the number only.", "reference": "180"}
+{"id": "larger", "prompt": "Which is larger, 9.11 or 9.9? Reply with the larger number only.", "reference": "9.9"}
+{"id": "arrival", "prompt": "A train leaves at 2:45 PM and the trip takes 1 hour 50 minutes. When does it arrive? Reply with the time only, written like 4:35 PM.", "reference": "4:35 PM"}
+{"id": "weekday", "prompt": "What day of the week is 10 days after a Monday? Reply with the day only.", "reference": "Thursday"}
+{"id": "letters", "prompt": "How many times does the letter r appear in the word strawberry? Reply with the number only.", "reference": "3"}
+{"id": "backwards", "prompt": "Spell the word necessary backwards, as one word in lowercase. Reply with that word only.", "reference": "yrassecen"}
+{"id": "sort", "prompt": "Sort these words alphabetically and reply with them in one line, separated by single spaces, and nothing else: pear apple fig", "reference": "apple fig pear"}
+{"id": "capital-au", "prompt": "What is the capital city of Australia? Reply with the city name only.", "reference": "Canberra"}
+{"id": "capital-ca", "prompt": "What is the capital city of Canada? Reply with the city name only.", "reference": "Ottawa"}
+{"id": "gold", "prompt": "What is the chemical symbol for gold? Reply with the symbol only.", "reference": "Au"}
+{"id": "hexagon", "prompt": "How many sides does a hexagon have? Reply with the number only.", "reference": "6"}
+{"id": "red-planet", "prompt": "Which planet is known as the Red Planet? Reply with the planet's name only.", "reference": "Mars"}
+{"id": "ocean", "prompt": "What is the largest ocean on Earth? Reply with its name only, without the word Ocean.", "reference": "Pacific"}
+{"id": "sentiment", "prompt": "Is this review positive, negative or neutral? Reply with one of those three words only.\n\nReview: The food was cold and the waiter ignored us.", "reference": "negative"}
