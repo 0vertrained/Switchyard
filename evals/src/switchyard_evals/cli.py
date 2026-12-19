@@ -39,18 +39,23 @@ ACTIVITIES = [
 ]
 
 
-async def connect(wait_seconds: float = 60.0) -> Client:
-    """Connect to Temporal, waiting for it while it starts, as it may beside this worker."""
+async def connect(wait_seconds: float | None = 300.0) -> Client:
+    """Connect to Temporal, waiting while it starts: its first start can take minutes. A worker
+    waits as long as it takes (wait_seconds=None); a command gives up after five minutes."""
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + wait_seconds
+    deadline = None if wait_seconds is None else loop.time() + wait_seconds
+    told = False
     while True:
         try:
             return await Client.connect(address)
         except RuntimeError:
-            if loop.time() > deadline:
+            if deadline is not None and loop.time() > deadline:
                 raise
-            await asyncio.sleep(2)
+            if not told:
+                print(f"Waiting for Temporal at {address}...", flush=True)
+                told = True
+            await asyncio.sleep(3)
 
 
 def make_worker(client: Client, task_queue: str = TASK_QUEUE) -> Worker:
@@ -64,7 +69,7 @@ def make_worker(client: Client, task_queue: str = TASK_QUEUE) -> Worker:
 
 
 async def _worker() -> None:
-    client = await connect()
+    client = await connect(wait_seconds=None)
     print(f"Eval worker on {TASK_QUEUE}, writing to {activities.results_root()}.", flush=True)
     await make_worker(client).run()
 

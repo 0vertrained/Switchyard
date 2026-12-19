@@ -69,5 +69,6 @@ fi
 
 mkdir -p data/evals
 echo "Starting Temporal and the eval worker (the first time builds an image)."
-compose up -d --build --wait temporal evals
+# Not --wait: Temporal's first start can take minutes, and the run below waits for it anyway.
+compose up -d --build temporal evals
 compose exec -T evals switchyard-evals run "/app/suites/$FILE" --models "$MODELS" --cap "$CAP"
