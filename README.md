@@ -12,8 +12,9 @@ it with evaluations rather than guesses.
 and budgets, and keeps a ledger that matches provider usage exactly under a failure drill.
 [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, now sends its
 model calls through it, each one tagged with the agent role and run it is for.
-Evaluations, the warehouse, the learned router, Kubernetes and the self-hosted tier
-come next (see [Roadmap](#roadmap)).
+The eval engine (Phase 3) is under way: suites graded across models on Temporal, through
+the gateway and within a spending cap. The warehouse, the learned router, Kubernetes and
+the self-hosted tier come after (see [Roadmap](#roadmap)).
 
 ## What it does
 
@@ -142,6 +143,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 
 - [Local stack](docs/local-stack.md): running it, keys, breaking the fake providers, settings
 - [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, running it on a Mac for Ensemble's server, the rehearsal
+- [Eval engine](docs/evals.md): suites graded across models on Temporal, within a spending cap
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
@@ -155,7 +157,10 @@ gateway/              the gateway service (Python, FastAPI)
     providers/        OpenAI-compatible and Anthropic adapters
     store/            PostgreSQL and in-memory stores, schema
     breaker.py limits.py keycache.py ledger.py requestlog.py telemetry.py admin.py
-  tests/              108 tests: units, API end to end, OpenAI SDK, Anthropic, sessions, PostgreSQL
+  tests/              109 tests: units, API end to end, OpenAI SDK, Anthropic, sessions, PostgreSQL
+evals/                the eval engine: suites, graders, the Temporal workflow, a CLI
+  suites/             smoke.jsonl, twenty questions with one right answer each
+  tests/              11 tests, whole runs on a Temporal dev server among them
 tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down on cue
 config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
@@ -170,7 +175,7 @@ docs/                 architecture decisions, local stack guide, results
 |---|---|---|
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
-| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Next |
+| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | In progress |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Planned |
 | 5 | Learned router with shadow mode and canary rollout | Planned |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
@@ -181,8 +186,8 @@ docs/                 architecture decisions, local stack guide, results
 
 ```bash
 make sync      # install
-make test      # 98 tests, no database needed
-make test-db   # all 108, including PostgreSQL, against the Compose database
+make test      # 110 tests, no database needed (the eval tests start a Temporal dev server)
+make test-db   # all 120, including PostgreSQL, against the Compose database
 make lint
 ```
 
