@@ -1,16 +1,25 @@
 #!/bin/bash
-# Run an eval suite on this Mac: four Claude models, through Switchyard, within a spending cap.
+# Evals on this Mac, through Switchyard, each within a spending cap.
 #
-#   bash ~/Switchyard/deploy/mac/evals.sh                       the smoke suite, $1.00 cap
-#   bash ~/Switchyard/deploy/mac/evals.sh smoke --cap 0.50
-#   bash ~/Switchyard/deploy/mac/evals.sh smoke --models anthropic/claude-haiku-5-5,anthropic/claude-sonnet-5-5
+#   bash ~/Switchyard/deploy/mac/evals.sh                       the smoke suite, four Claude models, $1.00 cap
+#   bash ~/Switchyard/deploy/mac/evals.sh smoke --cap 0.50 --models anthropic/claude-haiku-5-5
+#   bash ~/Switchyard/deploy/mac/evals.sh SUITE --judge MODEL   graded by a judge model, not by exact match
+#
+# Grading Ensemble's real answers, and checking a judge against you:
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh samples [--limit 200]  Ensemble's sampled calls, as a suite
+#   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE            grade its answers by hand at http://localhost:8899
+#   bash ~/Switchyard/deploy/mac/evals.sh judge SUITE [--judge MODEL] [--cap 3.00]
+#                                                              a judge grades the same answers (Sonnet 5.5 by default)
+#   bash ~/Switchyard/deploy/mac/evals.sh agreement SUITE        how far the judge's grades match yours
 #
 # The first time, it starts Temporal and the eval worker beside the gateway, and makes the eval
-# engine a gateway key of its own: only the models below, at most $5 a day, no samples kept.
-# Results are written to data/evals/<run>/ as results.parquet and summary.json, and the run can
-# be watched in Temporal's web UI at http://localhost:8233.
+# engine a gateway key of its own: only the models it is asked for, at most $5 a day, no samples
+# kept. Results are written to data/evals/<run>/ as results.parquet and summary.json, and runs
+# can be watched in Temporal's web UI at http://localhost:8233. Sampled suites and your grades
+# stay in data/evals/suites and data/evals/grades, on this Mac only.
 #
-# A suite is a name in evals/suites (smoke) or a .jsonl or .parquet file in that folder.
+# A suite is a name or a .jsonl or .parquet file in evals/suites (smoke) or data/evals/suites.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,8 +27,16 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 cd "$ROOT" || exit 1
 
 MODELS="anthropic/claude-haiku-4-5,anthropic/claude-haiku-5-5,anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5"
-SUITE="smoke"
-CAP="1.00"
+JUDGE=""
+GRADER="exact"
+CAP=""
+LIMIT="200"
+
+ACTION="run"
+case "${1:-}" in
+  samples | grade | judge | agreement) ACTION="$1"; shift ;;
+esac
+SUITE=""
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
   SUITE="$1"
   shift
@@ -28,47 +45,149 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --cap) CAP="${2:?--cap needs dollars}"; shift ;;
     --models) MODELS="${2:?--models needs a list}"; shift ;;
-    -h | --help) sed -n '2,15p' "$HERE/evals.sh"; exit 0 ;;
+    --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
+    --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
+    -h | --help) sed -n '2,22p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
 done
-case "$SUITE" in
-  *.jsonl | *.parquet) FILE="$SUITE" ;;
-  *) FILE="$SUITE.jsonl" ;;
-esac
-[ -f "evals/suites/$FILE" ] || { echo "No suite at evals/suites/$FILE." >&2; exit 2; }
 
+[ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
 compose() { docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml --profile evals "$@"; }
 env_get() {
-  [ -f .env ] || return 0
   grep -E "^$1=" .env | tail -n 1 | cut -d= -f2- || true
 }
 env_put() {
   local tmp
   tmp="$(mktemp .env.XXXXXX)"
-  if [ -f .env ]; then grep -v -E "^$1=" .env > "$tmp" || true; fi
+  grep -v -E "^$1=" .env > "$tmp" || true
   printf '%s=%s\n' "$1" "$2" >> "$tmp"
   chmod 600 "$tmp"
   mv "$tmp" .env
 }
 
-[ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
-# The key may call only the models it was made for, so other models get a new key.
-if [ -z "$(env_get SWITCHYARD_EVALS_KEY)" ] || [ "$(env_get SWITCHYARD_EVALS_MODELS)" != "$MODELS" ]; then
-  echo "Making the eval engine a gateway key for: $MODELS"
-  made="$(compose exec -T gateway python - evals-key "$MODELS" < deploy/mac/keys.py 2>&1 || true)"
+# The suite's path inside the eval worker, which sees evals/suites as /app/suites and
+# data/evals as /data/evals.
+suite_path() {
+  local file
+  case "$SUITE" in
+    "") echo "Name a suite. Try --help." >&2; exit 2 ;;
+    *.jsonl | *.parquet) file="$SUITE" ;;
+    *) file="$SUITE.jsonl" ;;
+  esac
+  if [ -f "evals/suites/$file" ]; then
+    echo "/app/suites/$file"
+  elif [ -f "data/evals/suites/$file" ]; then
+    echo "/data/evals/suites/$file"
+  else
+    echo "No suite named $SUITE in evals/suites or data/evals/suites." >&2
+    exit 2
+  fi
+}
+
+# The key may call only the models it was made for, so a model it lacks gets a new key that
+# keeps the old ones too.
+ensure_key() {
+  local have want model
+  have="$(env_get SWITCHYARD_EVALS_MODELS)"
+  want="$have"
+  for model in ${1//,/ }; do
+    case ",$want," in
+      *",$model,"*) ;;
+      *) want="${want:+$want,}$model" ;;
+    esac
+  done
+  if [ -n "$(env_get SWITCHYARD_EVALS_KEY)" ] && [ "$want" = "$have" ]; then return 0; fi
+  echo "Making the eval engine a gateway key for: $want"
+  made="$(compose exec -T gateway python - evals-key "$want" < deploy/mac/keys.py 2>&1 || true)"
   case "$made" in
     "key "*)
       env_put SWITCHYARD_EVALS_KEY "${made#key }"
-      env_put SWITCHYARD_EVALS_MODELS "$MODELS"
+      env_put SWITCHYARD_EVALS_MODELS "$want"
       ;;
     *) echo "The key could not be made: ${made#fail }" >&2; exit 1 ;;
   esac
-fi
+}
 
-mkdir -p data/evals
-echo "Starting Temporal and the eval worker (the first time builds an image)."
-# Not --wait: Temporal's first start can take minutes, and the run below waits for it anyway.
-compose up -d --build temporal evals
-compose exec -T evals switchyard-evals run "/app/suites/$FILE" --models "$MODELS" --cap "$CAP"
+start_worker() {
+  mkdir -p data/evals/suites data/evals/grades
+  echo "Starting Temporal and the eval worker (the first time builds an image)."
+  # Not --wait: Temporal's first start can take minutes, and the commands below wait for it.
+  compose up -d --build temporal evals
+}
+
+case "$ACTION" in
+  samples)
+    mkdir -p data/evals/suites
+    SUITE="${SUITE:-ensemble-$(date +%Y%m%d)}"
+    out="data/evals/suites/${SUITE%.jsonl}.jsonl"
+    tmp="$(mktemp "$out.XXXXXX")"
+    said="$(mktemp)"
+    trap 'rm -f "$tmp" "$said"' EXIT
+    if ! compose exec -T gateway python - samples "$LIMIT" < deploy/mac/keys.py > "$tmp" 2> "$said"; then
+      echo "The samples could not be read: $(tail -n 3 "$said")" >&2
+      exit 1
+    fi
+    case "$(head -c 10 "$tmp")" in
+      '{"error":'*) echo "The samples could not be read: $(head -n 1 "$tmp")" >&2; exit 1 ;;
+    esac
+    grep -E "^Skipped" "$said" || true
+    count="$(grep -c . "$tmp" || true)"
+    if [ "$count" = "0" ]; then
+      echo "No samples to grade yet. Switchyard keeps about one Ensemble call in five; run Ensemble some more."
+      exit 0
+    fi
+    chmod 600 "$tmp"
+    mv "$tmp" "$out"
+    echo "Wrote $count of Ensemble's calls to $out, newest first."
+    echo "Grade them:  bash $HERE/evals.sh grade $(basename "$out" .jsonl)"
+    ;;
+
+  grade)
+    path="$(suite_path)"
+    port="$(env_get SWITCHYARD_GRADE_PORT)"
+    port="${port:-8899}"
+    mkdir -p data/evals/grades
+    compose build --quiet evals
+    url="http://localhost:$port"
+    echo "Opening $url. Press 1 to 5 for each answer; press Ctrl+C here when you are done."
+    if command -v open > /dev/null; then (sleep 4; open "$url") > /dev/null 2>&1 & fi
+    # A container of its own, gone when you stop it; grades are saved as you give them.
+    compose run --rm --no-deps -p "127.0.0.1:$port:8899" evals \
+      switchyard-evals grade "$path" --host 0.0.0.0 --port 8899
+    ;;
+
+  judge)
+    path="$(suite_path)"
+    JUDGE="${JUDGE:-anthropic/claude-sonnet-5-5}"
+    ensure_key "$JUDGE"
+    start_worker
+    # "recorded" grades the answers the suite holds: nothing is asked again, only judged.
+    compose exec -T evals switchyard-evals run "$path" --models recorded \
+      --grader judge --judge "$JUDGE" --cap "${CAP:-3.00}"
+    echo
+    echo "Compare with your grades:  bash $HERE/evals.sh agreement ${SUITE%.*}"
+    ;;
+
+  agreement)
+    [ -n "$SUITE" ] || { echo "Name a suite. Try --help." >&2; exit 2; }
+    compose build --quiet evals
+    compose run --rm --no-deps -T evals switchyard-evals agreement "$(basename "${SUITE%.*}")"
+    ;;
+
+  run)
+    SUITE="${SUITE:-smoke}"
+    path="$(suite_path)"
+    needed="$MODELS"
+    if [ -n "$JUDGE" ]; then
+      GRADER="judge"
+      needed="$MODELS,$JUDGE"
+    fi
+    ensure_key "$needed"
+    start_worker
+    set -- run "$path" --models "$MODELS" --grader "$GRADER" --cap "${CAP:-1.00}"
+    if [ -n "$JUDGE" ]; then set -- "$@" --judge "$JUDGE"; fi
+    compose exec -T evals switchyard-evals "$@"
+    ;;
+esac

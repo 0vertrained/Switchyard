@@ -6,6 +6,8 @@
     python - key --new    revoke Ensemble's key and make another
     python - status       Ensemble's key, and the calls made with it since yesterday (UTC)
     python - evals-key M  revoke the eval engine's key and make another, for models M (a,b,c)
+    python - samples [N]  the newest N (default 200) samples of Ensemble's calls, as a suite:
+                          one JSON line each, with the answer Ensemble got as "answer"
 
 The admin token is the container's own SWITCHYARD_ADMIN_TOKEN, so it is never on a command line.
 Each action prints one line for setup.sh: a word for what happened, then the detail.
@@ -215,6 +217,59 @@ def evals_key(models: list[str]) -> str:
     return f"key {made['api_key']}"
 
 
+def as_text(content: object) -> str:
+    """A message's content as plain text, whatever shape the client sent it in."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
+        )
+    return "" if content is None else json.dumps(content)
+
+
+def as_suite_line(sample: dict[str, Any]) -> str | None:
+    """One sample as a suite item, or None when it cannot be graded whole."""
+    if sample["truncated"] or not sample["response"].strip():
+        return None  # cut short when kept, or an answer that was only tool calls
+    messages = []
+    for message in json.loads(sample["messages"]):
+        text = as_text(message.get("content"))
+        if message.get("tool_calls"):
+            text = (text + "\n" + json.dumps(message["tool_calls"])).strip()
+        messages.append({"role": str(message.get("role", "user")), "content": text})
+    return json.dumps(
+        {
+            "id": sample["request_id"],
+            "task": sample["task"],
+            "messages": messages,
+            "answer": sample["response"],
+            "session": sample["session"],
+            "model": sample["model"],
+            "ts": sample["ts"],
+        },
+        ensure_ascii=False,
+    )
+
+
+def samples(limit: int) -> list[str]:
+    """Ensemble's kept samples as suite lines, newest first. Says on stderr what it skipped."""
+    status, listing, _ = call("GET", "/admin/keys")
+    if status != 200:
+        return [json.dumps({"error": f"HTTP {status}: {said(listing)}"})]
+    kept: list[dict[str, Any]] = []
+    for key_id in sorted(k["key_id"] for k in listing["data"] if k["name"] == NAME):
+        status, got, _ = call("GET", f"/admin/samples?key_id={key_id}&limit={limit}")
+        if status != 200:
+            return [json.dumps({"error": f"HTTP {status}: {said(got)}"})]
+        kept.extend(got["data"])
+    kept.sort(key=lambda sample: sample["ts"], reverse=True)
+    lines = [line for line in map(as_suite_line, kept[:limit]) if line]
+    if skipped := min(len(kept), limit) - len(lines):
+        print(f"Skipped {skipped}: cut short when kept, or only tool calls.", file=sys.stderr)
+    return lines
+
+
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if action == "check":
@@ -223,6 +278,8 @@ if __name__ == "__main__":
         print(key(new="--new" in sys.argv[2:]))
     elif action == "status":
         print("\n".join(status()))
+    elif action == "samples":
+        print("\n".join(samples(int(sys.argv[2]) if len(sys.argv) > 2 else 200)))
     elif action == "evals-key":
         print(evals_key([m for m in (sys.argv[2] if len(sys.argv) > 2 else "").split(",") if m]))
     else:
