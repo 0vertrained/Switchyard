@@ -36,7 +36,13 @@ class ModelError(Exception):
 
 class Models(Protocol):
     async def complete(
-        self, model: str, messages: list[dict[str, str]], *, task: str, session: str
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        *,
+        task: str,
+        session: str,
+        max_tokens: int | None = None,
     ) -> Reply: ...
 
 
@@ -88,7 +94,7 @@ class Gateway:
         api_key: str | None = None,
         *,
         max_tokens: int = 4096,
-        timeout: float = 600.0,
+        timeout: float = 1800.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("SWITCHYARD_EVALS_URL", "")).rstrip("/")
@@ -103,13 +109,22 @@ class Gateway:
         )
 
     async def complete(
-        self, model: str, messages: list[dict[str, str]], *, task: str, session: str
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        *,
+        task: str,
+        session: str,
+        max_tokens: int | None = None,
     ) -> Reply:
+        """max_tokens is the longest answer to ask for; by default, the client's own (a
+        judgment's length), which is far too short for an answer to a real request."""
         started = time.perf_counter()
+        body = {"model": model, "messages": messages, "max_tokens": max_tokens or self.max_tokens}
         try:
             response = await self._client.post(
                 f"{self.base_url}/chat/completions",
-                json={"model": model, "messages": messages, "max_tokens": self.max_tokens},
+                json=body,
                 headers={"X-Switchyard-Task": task, "X-Switchyard-Session": session},
             )
         except httpx.HTTPError as exc:

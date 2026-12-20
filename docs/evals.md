@@ -195,6 +195,10 @@ answered, settled and still to grade; the score and pass rate over its own settl
 only the prompts every model has a settled answer for, which is the fairer comparison; what its answers
 cost; what judging them cost; and its median latency.
 
+- Each answer may run to 32,000 tokens, as Ensemble's own requests may through the gateway, and
+  each call to 35 minutes. Until December 20, 2026 answers were held to 4,096 tokens, a judgment's
+  length: models that think first ran out before answering, so comparisons made before then grade
+  them on cut-off answers.
 - Answers are asked two at a time across all the models (`--concurrency`), since Ollama Cloud's plans
   allow three requests at once and Ensemble may be using one. Ensemble's prompts are long (about 13,000
   tokens in and 4,400 out on average), so three models on 142 prompts take a few hours.

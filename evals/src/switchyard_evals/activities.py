@@ -43,6 +43,10 @@ _suites: dict[tuple[str, float], Suite] = {}
 HEARTBEAT_EVERY = 5.0
 # The model name for the answers a suite already holds: graded, never asked for again.
 RECORDED = "recorded"
+# The longest answer a model may give, as long as Ensemble's own requests allow through the
+# gateway (its Anthropic providers' max_output_tokens). An answer cut shorter would be graded
+# as worse than it is, and a model that thinks first could run out before answering at all.
+ANSWER_MAX_TOKENS = 32_000
 # Each batch's body stays well under the gateway's limit, 32 MB by default.
 BATCH_BYTES = 12_000_000
 BATCH_REQUESTS = 2_000
@@ -145,6 +149,7 @@ async def answer_item(call: ItemCall) -> Answered:
                 item.messages,
                 task=_suite_task(call.suite_path, item.task),
                 session=f"eval:{call.run_id}",
+                max_tokens=ANSWER_MAX_TOKENS,
             )
         )
     except ModelError as err:

@@ -65,6 +65,7 @@ class FakeModels:
         self.deleted: set[str] = set()
         self.worst_each = 0.01  # each batched judgment's worst case
         self.judge_of: dict[str, str] = {}
+        self.limits: list[tuple[str, int | None]] = []  # each call's model and answer limit
 
     async def submit_batch(  # type: ignore[no-untyped-def]
         self, model, requests, *, task, session, idempotency_key, max_cost_usd
@@ -101,7 +102,8 @@ class FakeModels:
     async def delete_batch(self, batch_id: str) -> None:
         self.deleted.add(batch_id)
 
-    async def complete(self, model, messages, *, task, session) -> Reply:  # type: ignore[no-untyped-def]
+    async def complete(self, model, messages, *, task, session, max_tokens=None) -> Reply:  # type: ignore[no-untyped-def]
+        self.limits.append((model, max_tokens))
         content = messages[-1]["content"]
         if model.startswith("judge"):
             if self.judged >= self.judge_budget:
@@ -206,12 +208,18 @@ async def test_a_call_that_cannot_succeed_is_recorded_and_the_run_goes_on(
 
 
 async def test_a_judge_grades_the_answers(env, suite, results, monkeypatch) -> None:
-    use(FakeModels(Counter()), monkeypatch)
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
     spec = RunSpec(
         "judged", str(suite), ["right-1", "wrong"], grader="judge", judge_model="judge", cap_usd=5.0
     )
     summary = await run(env, spec, f"q-{uuid.uuid4()}")
 
+    answers = {limit for model, limit in models.limits if model != "judge"}
+    assert answers == {activities.ANSWER_MAX_TOKENS}, "an answer gets a real request's room"
+    assert {limit for model, limit in models.limits if model == "judge"} == {None}, (
+        "a judgment gets the client's own, short limit"
+    )
     scores = {m["model"]: m for m in summary["models"]}
     # The fake judge gives 5 only to the answer "4" (to 2 + 2), and 2 to the rest.
     assert scores["right-1"]["pass_rate"] == pytest.approx(1 / 6)

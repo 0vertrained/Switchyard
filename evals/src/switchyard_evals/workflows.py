@@ -45,7 +45,9 @@ CALLS = RetryPolicy(
     maximum_interval=timedelta(minutes=1),
     maximum_attempts=MAX_ATTEMPTS,
 )
-CALL_TIMEOUT = timedelta(minutes=15)
+# Long enough for a 32,000-token answer from a model that thinks first, and within the
+# gateway's own 30 minutes for a call.
+CALL_TIMEOUT = timedelta(minutes=35)
 # Calls beat every few seconds; one that stops beating this long is moved to another worker.
 HEARTBEAT_TIMEOUT = timedelta(seconds=30)
 # Checks on a batch that may fail in a row (the gateway restarting, say) before it is given up.
