@@ -45,10 +45,15 @@ class FakeModels:
         self.cost = cost
         self.tries: Counter[tuple[str, str]] = Counter()
         self.block_after = 10**9
+        self.judge_budget = 10**9  # judgments allowed before the key's budget is spent
+        self.judged = 0
 
     async def complete(self, model, messages, *, task, session) -> Reply:  # type: ignore[no-untyped-def]
         content = messages[-1]["content"]
         if model == "judge":
+            if self.judged >= self.judge_budget:
+                raise ModelError("HTTP 429: this key has spent its daily budget", retryable=False)
+            self.judged += 1
             score = 5 if "## The answer to grade\n4" in content else 2
             return Reply(
                 json.dumps({"score": score, "reason": "fake"}),
@@ -210,3 +215,34 @@ async def test_recorded_answers_are_graded_without_asking_again(env, tmp_path, m
     recorded = summary["models"][0]
     assert recorded["answered"] == 6 and recorded["cost_usd"] == 0.0
     assert recorded["pass_rate"] == pytest.approx(1 / 6) and recorded["judge_cost_usd"] > 0
+
+
+async def test_judgments_a_spent_budget_refused_are_left_out_then_made_on_a_rerun(
+    env, tmp_path, results, monkeypatch
+) -> None:
+    models = FakeModels(Counter())
+    models.judge_budget = 2
+    use(models, monkeypatch)
+    suite = tmp_path / "recorded.jsonl"
+    suite.write_text("\n".join(json.dumps({**q, "answer": "4"}) for q in QUESTIONS))
+    spec = RunSpec(
+        "spent",
+        str(suite),
+        ["recorded"],
+        grader="judge",
+        judge_model="judge",
+        cap_usd=5.0,
+        concurrency=1,
+    )
+    first = (await run(env, spec, f"q-{uuid.uuid4()}"))["models"][0]
+    # Two judged (both 5s); four refused, which are not failures of the answers.
+    assert first["unjudged"] == 4 and "daily budget" in first["first_judge_error"]
+    assert first["mean_score"] == 1.0 and first["pass_rate"] == 1.0
+
+    models.judge_budget = 10**9  # the budget is raised, and the same run goes again
+    activities.reset_models()
+    again = (await run(env, spec, f"q-{uuid.uuid4()}"))["models"][0]
+    assert models.judged == 6, "only the four refused are judged again"
+    assert again["unjudged"] == 0
+    rows = pq.read_table(results / "spent" / "results.parquet").to_pylist()
+    assert all(r["judge_score"] == 5 and r["judge_error"] == "" for r in rows)

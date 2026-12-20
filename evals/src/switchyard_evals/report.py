@@ -38,6 +38,7 @@ SCHEMA = pa.schema(
         ("latency_ms", pa.float64()),
         ("answered_by", pa.string()),
         ("error", pa.string()),
+        ("judge_error", pa.string()),
     ]
 )
 
@@ -69,6 +70,14 @@ def summarize(rows: list[dict[str, Any]], spec: Any, done: Any) -> dict[str, Any
     for model in spec.models:
         mine = [r for r in rows if r["model"] == model]
         tried = [r for r in mine if r["status"] != "not_run"]
+        # An answer the judge could not grade (its budget spent, an outage) says nothing about the
+        # answer: it is left out of the score and counted apart, not scored as a failure.
+        unjudged = [
+            r
+            for r in tried
+            if r["grader"] == "judge" and r["status"] == "answered" and r.get("judge_score") is None
+        ]
+        tried = [r for r in tried if r not in unjudged]
         scores = [r["score"] if r["score"] is not None else 0.0 for r in tried]
         latencies = [r["latency_ms"] for r in tried if r["latency_ms"] is not None]
         low, high = _interval(scores)
@@ -88,6 +97,10 @@ def summarize(rows: list[dict[str, Any]], spec: Any, done: Any) -> dict[str, Any
                 "p95_latency_ms": _percentile(latencies, 0.95),
                 "output_tokens": sum(r["output_tokens"] for r in mine),
                 "first_error": next((r["error"] for r in mine if r["error"]), ""),
+                "unjudged": len(unjudged),
+                "first_judge_error": next(
+                    (r.get("judge_error") for r in unjudged if r.get("judge_error")), ""
+                ),
             }
         )
     return {
@@ -123,6 +136,12 @@ def table(summary: dict[str, Any]) -> str:
     for m in summary["models"]:
         if m["failed"]:
             lines.append(f"\n{m['model']}: {m['failed']} calls failed, such as: {m['first_error']}")
+        if m.get("unjudged"):
+            lines.append(
+                f"\n{m['model']}: {m['unjudged']} answers not judged, left out of the score,"
+                f" such as: {m['first_judge_error'] or 'no reason given'}. Run it again with the"
+                " same --run-id to judge only those."
+            )
     cap = " (stopped at the cap)" if summary["stopped_at_cap"] else ""
     lines.append(
         f"\nSpent ${summary['spent_usd']:.4f} of a ${summary['cap_usd']:.2f} cap{cap}; "

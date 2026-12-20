@@ -158,7 +158,9 @@ async def answer_item(call: ItemCall) -> Answered:
 async def judge_item(call: JudgeCall) -> Judged:
     path = judgment_path(call.run_id, call.model, call.item_id)
     kept = _read(path)
-    if kept is not None:
+    # A judgment that failed (a spent budget, an outage) is tried again when the run is; only a
+    # judgment that got a score is kept for good.
+    if kept is not None and kept["ok"]:
         return Judged(
             call.item_id, call.model, kept["ok"], kept["score"], kept["cost_usd"], kept["error"]
         )
@@ -265,4 +267,5 @@ def _row(
         "latency_ms": (answer or {}).get("latency_ms"),
         "answered_by": (answer or {}).get("answered_by", ""),
         "error": (answer or {}).get("error", ""),
+        "judge_error": (judgment or {}).get("error", "") if answered and grader == "judge" else "",
     }
