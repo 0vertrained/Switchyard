@@ -129,6 +129,8 @@ class FakeModels:
             raise ModelError("HTTP 403: this key may not call broken", retryable=False)
         self.calls[key] += 1
         n = int(content.split()[2])
+        if model == "silent":  # answers, with nothing: as a model that thinks past its limit
+            return Reply("", 20, 4096, self.cost, 12.0, "fake", model)
         text = str(2 * n) if model.startswith("right") else "I am not sure"
         return Reply(text, 20, 3, self.cost, 12.0, "fake", model)
 
@@ -517,3 +519,28 @@ async def test_a_model_that_gives_no_answers_is_not_judged(
     assert broken["status"].startswith("no answers (6 failed)")
     assert result["common"] == 1, "the items every model with answers has settled"
     assert "broken" in comparing.report(result)
+
+
+async def test_an_empty_answer_is_judged_not_dropped(env, suite, results, monkeypatch) -> None:
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
+    queue = f"q-{uuid.uuid4()}"
+    meta = comparing.plan(
+        results, "arith-silent", str(suite), ["right-1", "silent"], ["judge", "judge-2"], batch=True
+    )
+    async with make_worker(env.client, queue):
+        result = await comparing.compare_run(
+            env.client,
+            queue,
+            results,
+            meta,
+            cap_usd=5.0,
+            answer_cap_usd=5.0,
+            poll_seconds=0.2,
+            say=lambda _: None,
+        )
+    silent = next(r for r in result["rows"] if r["model"] == "silent")
+    # Both judges see "(empty)" and give it 2: settled, low, and counted, not left out.
+    assert len(silent["settled"]) == 6 and silent["score"] == 0.25 and silent["pass"] == 0.0
+    judged = [m for sent in models.sent.values() for _, m in sent]
+    assert any("## The answer to grade\n(empty)" in m[-1]["content"] for m in judged)

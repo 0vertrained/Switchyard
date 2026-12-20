@@ -127,7 +127,9 @@ async def answer_item(call: ItemCall) -> Answered:
         return Answered(call.item_id, call.model, kept["ok"], kept["cost_usd"], kept["error"], True)
     item = _suite(call.suite_path).by_id()[call.item_id]
     if call.model == RECORDED:
-        ok = bool(item.answer)
+        # A replay's empty answer is what the model said, nothing, and is judged as such, as
+        # its caller would have received it. A sampled item with no answer has none to judge.
+        ok = bool(item.answer) or bool(item.answered_by)
         _write(
             path,
             {

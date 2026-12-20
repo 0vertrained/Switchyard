@@ -104,6 +104,7 @@ def write_replay(root: Path, meta: dict[str, Any], model: str) -> tuple[Path, in
     """A suite of one model's answers from the answering run: the items it answered, with its
     answer as each one's recorded answer. An item it did not answer (a call that failed, or one
     the cap left unmade) is left out, not graded as an empty answer: the report counts it apart.
+    An answer that came back empty is kept, and judged as the nothing it is.
     Returns the path, how many it answered, and of how many. A replay another comparison made
     is never overwritten."""
     run_id, replay = meta["run_id"], meta["replays"][model]
