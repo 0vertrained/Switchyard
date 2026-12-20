@@ -11,6 +11,8 @@
     switchyard-evals compare-run SUITE --models a,b [--judges J1,J2] [--batch] [--cap 12]
                                  [--answer-cap 20] [--run-id RUN]
     switchyard-evals compare RUN
+    switchyard-evals score-policies RUN --config CONFIG.yaml [--route ensemble] [--policy NAME]
+                                    [--recorded-as provider/model]
     switchyard-evals baseline RUN_ID
     switchyard-evals gate RUN_ID [--baseline RUN_ID_OR_FILE] [--max-drop 0.05] [--max-cost-rise 0.2]
 
@@ -26,7 +28,9 @@ each answer by them or by you, and scores the suite.
 
 To compare models on a suite's prompts, `compare-run` has each model answer once, makes a suite of
 each model's answers, and has both judges grade every one; `compare` puts them side by side, with
-the suite's recorded answers (see compare.py).
+the suite's recorded answers (see compare.py). `score-policies` asks what the gateway's routing
+policies would have picked for each of those prompts, and how well and at what cost those picks
+answered, beside each model alone and the best any router could do (see scoring.py).
 
 `baseline` keeps a finished run as the one later runs of its suite are measured against, and
 `gate` fails (exit 1) when a run does worse than that baseline, or says it cannot tell (exit 3)
@@ -273,6 +277,31 @@ def _compare(run_id: str) -> int:
     return 0
 
 
+def _score_policies(args: argparse.Namespace) -> int:
+    from switchyard_gateway.config import load_config
+
+    from . import scoring
+
+    if not (activities.run_dir(args.run_id) / "compare.json").exists():
+        print(f"No comparison {args.run_id}: start one with compare-run.", file=sys.stderr)
+        return 1
+    try:
+        config = load_config(Path(args.config))
+        result = scoring.score_comparison(
+            activities.results_root(),
+            args.run_id,
+            config,
+            route=args.route,
+            policies=args.policy,
+            recorded_as=args.recorded_as,
+        )
+    except (OSError, ValueError) as err:
+        print(f"Cannot score: {err}", file=sys.stderr)
+        return 1
+    print(scoring.report(result))
+    return 0
+
+
 def _baseline(run_id: str) -> int:
     try:
         saved = save_baseline(activities.results_root(), activities.run_dir(run_id))
@@ -385,6 +414,12 @@ def main(argv: list[str] | None = None) -> int:
     vs.add_argument("--run-id", help="a comparison to pick up again")
     side = commands.add_parser("compare", help="a comparison's models side by side")
     side.add_argument("run_id")
+    pol = commands.add_parser("score-policies", help="what routing policies would have done")
+    pol.add_argument("run_id", help="a comparison's run")
+    pol.add_argument("--config", required=True, help="the gateway's routing config (YAML)")
+    pol.add_argument("--route", default="ensemble", help="the route the policies would serve")
+    pol.add_argument("--policy", action="append", help="a policy to score; by default every one")
+    pol.add_argument("--recorded-as", help="the model the suite's recorded answers came from")
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
@@ -413,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_compare_run(args))
     if args.command == "compare":
         return _compare(args.run_id)
+    if args.command == "score-policies":
+        return _score_policies(args)
     if args.command == "baseline":
         return _baseline(args.run_id)
     if args.command == "gate":

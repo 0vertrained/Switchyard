@@ -118,10 +118,38 @@ bash ~/Switchyard/deploy/mac/warehouse.sh run
 bash ~/Switchyard/deploy/mac/warehouse.sh sql "select * from switchyard_marts.shadow_picks order by day desc"
 ```
 
+## Scoring a policy offline
+
+A comparison (docs/evals.md) leaves every model's answer to the same sampled prompts graded, and
+what each cost. From that, the eval engine works out what a policy would have done, without sending
+it any traffic:
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh policies RUN
+```
+
+`RUN` is a comparison's run. For each prompt the policy picks a model, with the gateway's own config
+and code, so a pick is the one the gateway would make. The pick's graded answer and its cost are the
+result. The report puts three kinds of row side by side:
+- **each model alone,** as if the route sent every prompt to it
+- **each policy,** with how many prompts went to each model
+- **the best any router could do with these models:** for each prompt, the cheapest answer that
+  passed, or the best one where none did
+
+The gap between the best single model and the best possible router is what a router could save. A
+policy is judged by how much of that gap it closes, and at what score.
+
+How the numbers are made:
+- **Like with like:** everything is over the prompts every model has a settled answer for.
+- **Recorded answers:** the answers Ensemble got in production cost nothing in the comparison, so
+  their cost is estimated from their length and the prompt's size, and marked.
+- **Missing features:** the samples keep no record of whether a request streamed or brought tools,
+  so a policy sees neither here.
+- **Picks outside the comparison:** a policy that picks a model the comparison did not grade is
+  scored on the other prompts only, and the report says how many.
+
 ## Still to come in this phase
 
-- Scoring a policy offline: for the sampled requests a comparison has graded, what its picks would have
-  scored and cost beside the route's own.
-- A learned policy, trained on those graded comparisons, run in shadow and then as a canary.
+- A learned policy, trained on graded comparisons, scored offline, then run in shadow and as a canary.
 - Grading samples of each canary arm's answers on a schedule, so quality joins errors, latency and cost
   among the guard's numbers.

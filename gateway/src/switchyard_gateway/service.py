@@ -44,7 +44,7 @@ from .keycache import KeyCache
 from .ledger import Ledger
 from .limits import BudgetTracker, RateLimiter, seconds_until_utc_midnight
 from .models import ChatRequest, error_body, stream_wants_usage
-from .policy import CANARY, Canaries, Features, choose, with_first
+from .policy import CANARY, Canaries, choose, features_of, with_first
 from .pricing import PriceBook
 from .providers import Provider, ProviderError, UpstreamStream
 from .records import KeyRecord, RequestRecord, Sample, Usage, utcnow
@@ -53,6 +53,7 @@ from .requestlog import RequestLog
 from .routing import Resolution, UnknownModel, is_allowed, resolve
 from .store import Store, StoreUnavailable
 from .telemetry import Metrics, TaskLabels
+from .tokens import content_chars, estimate_tokens
 
 log = logging.getLogger(__name__)
 tracer = trace.get_tracer("switchyard.gateway")
@@ -163,25 +164,6 @@ def session_tag(value: str | None) -> str:
 def sample_draw(request_id: str) -> float:
     """A number in [0, 1) that is the same for the same request, from its random id."""
     return int(request_id[4:12], 16) / 0x1_0000_0000
-
-
-def estimate_tokens(chars: int) -> int:
-    """About four characters per token for English text. Used only when a provider
-    does not report usage, and every such record is marked as estimated."""
-    return max(1, round(chars / 4)) if chars else 0
-
-
-def _content_chars(messages: list[dict[str, Any]]) -> int:
-    total = 0
-    for message in messages:
-        content = message.get("content")
-        if isinstance(content, str):
-            total += len(content)
-        elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
-                    total += len(part["text"])
-    return total
 
 
 async def read_body(request: Request, limit: int) -> bytes:
@@ -565,12 +547,7 @@ class Gateway:
         if route is None or not (route.shadow or route.canary):
             call.planned = resolution.targets[0].ref
             return resolution
-        features = Features(
-            task=call.task,
-            input_tokens=estimate_tokens(_content_chars(body["messages"])),
-            stream=call.stream,
-            tools=bool(body.get("tools")),
-        )
+        features = features_of(call.task, body["messages"], call.stream, bool(body.get("tools")))
         if route.shadow:
             call.shadow_policy = route.shadow
             pick = choose(self.config.policies[route.shadow], features)
@@ -706,9 +683,9 @@ class Gateway:
             raise
         if usage.estimated:
             usage = Usage(
-                input_tokens=estimate_tokens(_content_chars(call.body["messages"])),
+                input_tokens=estimate_tokens(content_chars(call.body["messages"])),
                 output_tokens=estimate_tokens(
-                    _content_chars([c.get("message") or {} for c in data.get("choices", [])])
+                    content_chars([c.get("message") or {} for c in data.get("choices", [])])
                 ),
                 estimated=True,
             )
@@ -790,7 +767,7 @@ class Gateway:
         usage = upstream.usage
         if usage is None:
             usage = Usage(
-                input_tokens=estimate_tokens(_content_chars(call.body["messages"])),
+                input_tokens=estimate_tokens(content_chars(call.body["messages"])),
                 output_tokens=estimate_tokens(upstream.output_chars),
                 estimated=True,
             )

@@ -41,6 +41,11 @@
 #   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C --run-id RUN
 #                                                              pick a comparison up again where it stopped
 #
+# What the gateway's routing policies would have done on a comparison's prompts, scored on its
+# graded answers, beside each model alone and the best any router could do (docs/router.md):
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh policies RUN [--route ensemble]
+#
 # The eval engine's key may spend $5 a day. A batch is sent only if its worst case fits, so a
 # comparison judged in batches needs more for the day it runs, then the $5 again:
 #
@@ -81,10 +86,11 @@ MODELS_GIVEN=""
 ANSWER_CAP="20.00"
 RUN=""
 CONCURRENCY="2"
+ROUTE="ensemble"
 
 ACTION="run"
 case "${1:-}" in
-  samples | grade | judge | agreement | panel | compare) ACTION="$1"; shift ;;
+  samples | grade | judge | agreement | panel | compare | policies) ACTION="$1"; shift ;;
   budget)
     [ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
     said="$(docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml exec -T gateway \
@@ -116,6 +122,7 @@ while [ $# -gt 0 ]; do
     --models) MODELS="${2:?--models needs a list}"; MODELS_GIVEN=yes; shift ;;
     --answer-cap) ANSWER_CAP="${2:?--answer-cap needs dollars}"; shift ;;
     --concurrency) CONCURRENCY="${2:?--concurrency needs a number}"; shift ;;
+    --route) ROUTE="${2:?--route needs a route name}"; shift ;;
     --run-id) RUN="${2:?--run-id needs the run id of a comparison}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
@@ -125,7 +132,7 @@ while [ $# -gt 0 ]; do
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
     --batch) BATCH="--batch" ;;
-    -h | --help) sed -n '2,62p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,67p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -325,6 +332,14 @@ case "$ACTION" in
     # The runs go on in Temporal if this stops (a closed terminal, a sleeping Mac); --run-id
     # picks the comparison up again without paying twice.
     compose exec -T evals switchyard-evals "$@"
+    ;;
+
+  policies)
+    [ -n "$SUITE" ] || { echo "Name a comparison's run, such as ensemble-20261220-20261221-100000-ab12." >&2; exit 2; }
+    config="$(env_get SWITCHYARD_CONFIG)"
+    compose build --quiet evals
+    compose run --rm --no-deps -T evals switchyard-evals score-policies "$SUITE" \
+      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE"
     ;;
 
   agreement)

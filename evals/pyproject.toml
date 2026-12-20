@@ -8,7 +8,12 @@ dependencies = [
     "temporalio>=1.38",
     "httpx>=0.28",
     "pyarrow>=18.0",
+    # For scoring routing policies offline with the gateway's own config and policy code.
+    "switchyard-gateway",
 ]
+
+[tool.uv.sources]
+switchyard-gateway = { workspace = true }
 
 [project.scripts]
 switchyard-evals = "switchyard_evals.cli:main"

@@ -21,8 +21,9 @@ from switchyard_gateway.pricing import PriceBook
 from switchyard_gateway.records import Usage
 from switchyard_gateway.redact import redact_messages, redact_text
 from switchyard_gateway.routing import UnknownModel, is_allowed, resolve, visible_models
-from switchyard_gateway.service import estimate_tokens, task_tag
+from switchyard_gateway.service import task_tag
 from switchyard_gateway.store import MemoryStore, StoreUnavailable
+from switchyard_gateway.tokens import estimate_tokens
 
 from .conftest import BASE_CONFIG
 

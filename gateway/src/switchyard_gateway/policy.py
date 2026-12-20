@@ -26,6 +26,7 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from .config import CanaryConfig, Condition, GatewayConfig, PolicyConfig, Target
+from .tokens import content_chars, estimate_tokens
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,11 @@ class Features:
     input_tokens: int
     stream: bool
     tools: bool
+
+
+def features_of(task: str, messages: list[dict[str, Any]], stream: bool, tools: bool) -> Features:
+    """A request's features, sized as the gateway sizes them before sending it anywhere."""
+    return Features(task, estimate_tokens(content_chars(messages)), stream, tools)
 
 
 def matches(condition: Condition, features: Features) -> bool:

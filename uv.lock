@@ -2025,6 +2025,7 @@ source = { editable = "evals" }
 dependencies = [
     { name = "httpx" },
     { name = "pyarrow" },
+    { name = "switchyard-gateway" },
     { name = "temporalio" },
 ]
 
@@ -2032,6 +2033,7 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "pyarrow", specifier = ">=18.0" },
+    { name = "switchyard-gateway", editable = "gateway" },
     { name = "temporalio", specifier = ">=1.38" },
 ]
 

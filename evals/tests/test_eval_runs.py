@@ -418,6 +418,24 @@ async def test_models_are_compared_on_the_same_answers_by_both_judges(
     assert again["common"] == 6
     assert comparing.compare(results, "arith-cmp")["rows"] == again["rows"]
 
+    # Scored offline: each model alone, and the best possible, which is right-1 throughout.
+    from switchyard_evals import scoring
+    from switchyard_gateway.config import GatewayConfig
+
+    config = GatewayConfig.model_validate(
+        {
+            "providers": {"p": {"kind": "openai", "base_url": "http://p/v1"}},
+            "routes": {"r": {"targets": [{"provider": "p", "model": "m"}]}},
+            "pricing": {"p/m": {"input_per_mtok": 0, "output_per_mtok": 0}},
+        }
+    )
+    scored = scoring.score_comparison(results, "arith-cmp", config, route="r", policies=[])
+    by_name = {r["name"]: r for r in scored["rows"]}
+    assert scored["items"] == 6 and set(by_name) == {"right-1", "wrong", scoring.BEST}
+    assert by_name["right-1"]["pass"] == 1.0 and by_name["wrong"]["pass"] == 0.0
+    assert by_name[scoring.BEST]["picks"] == {"right-1": 6}
+    assert by_name["right-1"]["cost_usd"] == pytest.approx(0.006)
+
     # Another comparison does not overwrite these replays.
     other = comparing.plan(
         results, "arith-cmp2", str(suite), ["right-1"], ["judge", "judge-2"], batch=True
