@@ -92,6 +92,18 @@ def create_app(
     async def chat_completions(request: Request) -> Response:
         return await gateway.handle_chat(request)
 
+    @app.post("/v1/batches")
+    async def create_batch(request: Request) -> Response:
+        return await gateway.batches.submit(request)
+
+    @app.get("/v1/batches/{batch_id}")
+    async def read_batch(request: Request, batch_id: str) -> Response:
+        return await gateway.batches.get(request, batch_id)
+
+    @app.delete("/v1/batches/{batch_id}")
+    async def delete_batch(request: Request, batch_id: str) -> Response:
+        return await gateway.batches.delete(request, batch_id)
+
     @app.get("/v1/models")
     async def list_models(request: Request) -> Response:
         try:

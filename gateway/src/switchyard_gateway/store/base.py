@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Protocol
 
-from ..records import KeyRecord, RequestRecord, Sample
+from ..records import BatchRecord, KeyRecord, RequestRecord, Sample
 
 # The fields of a key that can change after it is made. Who it belongs to and whether it is
 # sensitive cannot: a key that should be sensitive is revoked and made again.
@@ -86,6 +86,29 @@ class Store(Protocol):
     ) -> None: ...
 
     async def list_audit(self, limit: int) -> list[dict[str, Any]]: ...
+
+    async def create_batch(self, record: BatchRecord) -> None: ...
+
+    async def get_batch(self, batch_id: str) -> BatchRecord | None: ...
+
+    async def find_batch(self, key_id: str, idempotency_key: str) -> BatchRecord | None:
+        """The key's batch sent under this idempotency key, if there is one."""
+        ...
+
+    async def open_batches(self) -> list[BatchRecord]:
+        """Every batch whose results are not yet counted, oldest first."""
+        ...
+
+    async def open_batch_estimates(self) -> dict[str, float]:
+        """The estimated cost of every batch not yet counted, per key."""
+        ...
+
+    async def account_batch(self, batch_id: str, cost_usd: float, at: datetime) -> bool:
+        """Mark an open batch counted. True only for the one call that did it, so a batch's
+        results reach the ledger once however many replicas read them."""
+        ...
+
+    async def mark_batch_deleted(self, batch_id: str) -> None: ...
 
     async def heartbeat(self, replica_id: str) -> None: ...
 

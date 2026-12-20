@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import Any
 
 
 def utcnow() -> datetime:
@@ -88,6 +89,8 @@ class RequestRecord:
     prompt_hash: str = ""
     error_type: str | None = None
     replica_id: str = ""
+    # The gateway batch this request was sent in, or "" for a request answered on its own.
+    batch_id: str = ""
 
     @property
     def day(self) -> date:
@@ -113,3 +116,36 @@ class Sample:
     response: str
     redactions: int = 0
     truncated: bool = False
+
+
+@dataclass(slots=True)
+class BatchRecord:
+    """A batch of requests sent to a provider's batch API, kept until its results are counted.
+
+    Holds no prompt or response text: only who sent it, where it went, the ids that tie each
+    result back to the caller's request, and each request's prompt hash for the ledger.
+    """
+
+    batch_id: str
+    ts: datetime
+    key_id: str
+    team: str
+    task: str
+    session: str
+    route: str
+    provider: str
+    model: str
+    provider_batch_id: str
+    # One entry per request, in the order sent: {"custom_id": the caller's id,
+    # "prompt_hash": ...}. The provider is sent each entry's position, never the caller's id.
+    items: list[dict[str, Any]]
+    # The most the batch can cost: estimated input and the full max_tokens of output, at
+    # batch prices. Counted against the key's budget until the real cost replaces it.
+    estimate_usd: float
+    # The caller's own name for the batch, so a retried submission returns the batch already
+    # sent instead of paying for it twice. Unique per key; "" for none.
+    idempotency_key: str = ""
+    status: str = "open"  # "open" until its results are counted, then "accounted"
+    cost_usd: float = 0.0
+    accounted_at: datetime | None = None
+    deleted: bool = False

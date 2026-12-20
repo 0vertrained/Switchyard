@@ -29,4 +29,5 @@ done; a run with no cap can spend far more than meant.
   machine; a shared deployment would use Temporal with Postgres (Phase 5, on Kubernetes).
 - The cap can be overshot by what is in flight, at most the concurrency times one call's cost.
 - Provider batch APIs, which halve cost but answer within hours, do not fit a call-per-activity run as is.
-  They will come as a second kind of activity that submits a batch and polls it.
+  They came as a second kind of activity that sends a run's judgments as batches, with the workflow
+  checking on them on a timer (ADR 0008).

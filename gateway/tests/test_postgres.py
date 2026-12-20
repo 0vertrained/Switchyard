@@ -12,7 +12,7 @@ from pathlib import Path
 import asyncpg
 import pytest
 from switchyard_gateway import keys as keylib
-from switchyard_gateway.records import RequestRecord, Sample, utcnow
+from switchyard_gateway.records import BatchRecord, RequestRecord, Sample, utcnow
 from switchyard_gateway.store.postgres import PostgresStore
 
 from .conftest import ADMIN, running_env
@@ -29,7 +29,8 @@ async def _wipe() -> None:
     conn = await asyncpg.connect(DSN)
     try:
         await conn.execute(
-            "DROP TABLE IF EXISTS api_keys, requests, audit_log, replicas CASCADE;"
+            "DROP TABLE IF EXISTS api_keys, requests, samples, batches, audit_log, replicas "
+            "CASCADE;"
             "DROP FUNCTION IF EXISTS audit_log_is_append_only() CASCADE;"
         )
     finally:
@@ -163,7 +164,7 @@ async def test_gateway_on_postgres(tmp_path: Path) -> None:
 
 
 async def test_schema_adds_new_columns_to_an_older_database() -> None:
-    """A database made before sessions and samples existed gains them at startup."""
+    """A database made before sessions, samples and batches existed gains them at startup."""
     assert DSN is not None
     await _wipe()
     conn = await asyncpg.connect(DSN)
@@ -201,6 +202,7 @@ async def test_schema_adds_new_columns_to_an_older_database() -> None:
         }
         assert ("api_keys", "sample_rate") in columns
         assert ("requests", "session") in columns
+        assert ("requests", "batch_id") in columns
     finally:
         await pg.close()
 
@@ -282,3 +284,58 @@ async def test_samples_are_kept_listed_deleted_and_purged(store: PostgresStore) 
     assert [s["request_id"] for s in await store.list_samples(None, None, 10)] == ["s3"]
     (entry, *_) = await store.list_audit(10)
     assert entry["action"] == "samples.delete" and entry["detail"] == {"deleted": 1}
+
+
+def _batch(batch_id: str, key_id: str, estimate: float, **changes: object) -> BatchRecord:
+    record = BatchRecord(
+        batch_id=batch_id,
+        ts=utcnow(),
+        key_id=key_id,
+        team="tests",
+        task="eval.judge",
+        session="eval:run-1",
+        route="claude/claude-model",
+        provider="claude",
+        model="claude-model",
+        provider_batch_id=f"msgbatch_{batch_id}",
+        items=[{"custom_id": "a", "prompt_hash": "h1"}, {"custom_id": "b", "prompt_hash": "h2"}],
+        estimate_usd=estimate,
+    )
+    return replace(record, **changes)  # type: ignore[arg-type]
+
+
+async def test_batches_are_kept_reserved_and_counted_once(store: PostgresStore) -> None:
+    await store.create_batch(_batch("b1", "k1", 0.40, idempotency_key="run-1-judge-0"))
+    await store.create_batch(_batch("b2", "k1", 0.10))
+    await store.create_batch(_batch("b3", "k2", 1.00))
+    with pytest.raises(asyncpg.UniqueViolationError):
+        await store.create_batch(_batch("b4", "k1", 0.10, idempotency_key="run-1-judge-0"))
+    kept = await store.get_batch("b1")
+    assert kept is not None and kept.items[1] == {"custom_id": "b", "prompt_hash": "h2"}
+    assert kept.status == "open" and kept.estimate_usd == pytest.approx(0.40)
+    found = await store.find_batch("k1", "run-1-judge-0")
+    assert found is not None and found.batch_id == "b1"
+    assert await store.find_batch("k2", "run-1-judge-0") is None, "keys do not share names"
+    assert await store.find_batch("k1", "") is None
+    assert await store.open_batch_estimates() == pytest.approx({"k1": 0.50, "k2": 1.00})
+
+    assert await store.account_batch("b1", 0.12, utcnow()) is True
+    assert await store.account_batch("b1", 0.12, utcnow()) is False, "counted once only"
+    assert [b.batch_id for b in await store.open_batches()] == ["b2", "b3"]
+    assert await store.open_batch_estimates() == pytest.approx({"k1": 0.10, "k2": 1.00})
+    await store.mark_batch_deleted("b1")
+    done = await store.get_batch("b1")
+    assert done is not None and done.deleted and done.status == "accounted"
+    assert done.cost_usd == pytest.approx(0.12)
+
+
+async def test_batched_requests_carry_their_batch_id(store: PostgresStore) -> None:
+    await store.insert_requests(
+        [_record("r1", "k1", 0.1, batch_id="batch_1"), _record("r2", "k1", 0.1)]
+    )
+    conn = await asyncpg.connect(DSN)
+    try:
+        rows = await conn.fetch("SELECT request_id, batch_id FROM requests ORDER BY request_id")
+    finally:
+        await conn.close()
+    assert [(r["request_id"], r["batch_id"]) for r in rows] == [("r1", "batch_1"), ("r2", "")]

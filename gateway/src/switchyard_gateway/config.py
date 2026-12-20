@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     startup_timeout_seconds: float = 60.0
     replica_id: str = Field(default_factory=socket.gethostname)
     max_request_bytes: int = 1_000_000
+    # Batches carry many requests, so their bodies may be larger. Anthropic takes up to 256 MB
+    # and 100,000 requests a batch; these limits keep a batch's body comfortably in memory.
+    max_batch_bytes: int = 32_000_000
+    max_batch_requests: int = 10_000
+    # How often each replica asks providers about open batches, so their cost is counted
+    # even when the caller never comes back for the results.
+    batch_poll_seconds: float = 300.0
     max_concurrency: int = 512
     response_cache_entries: int = 10_000
     response_cache_ttl_seconds: float = 86_400.0

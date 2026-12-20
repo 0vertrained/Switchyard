@@ -20,9 +20,20 @@ from typing import Any
 from temporalio import activity
 
 from . import graders
-from .client import Gateway, ModelError, Models
+from .client import Batches, Gateway, ModelError, Models
 from .report import summarize, write_results
-from .shapes import MAX_ATTEMPTS, Answered, Finish, ItemCall, JudgeCall, Judged
+from .shapes import (
+    MAX_ATTEMPTS,
+    Answered,
+    Collected,
+    Finish,
+    ItemCall,
+    JudgeBatch,
+    JudgeBatchCall,
+    JudgeCall,
+    Judged,
+    JudgingSent,
+)
 from .suites import Suite, load_suite
 
 # Swapped in tests for a fake. A worker makes one client and keeps it.
@@ -32,6 +43,9 @@ _suites: dict[tuple[str, float], Suite] = {}
 HEARTBEAT_EVERY = 5.0
 # The model name for the answers a suite already holds: graded, never asked for again.
 RECORDED = "recorded"
+# Each batch's body stays well under the gateway's limit, 32 MB by default.
+BATCH_BYTES = 12_000_000
+BATCH_REQUESTS = 2_000
 
 
 def results_root() -> Path:
@@ -199,6 +213,159 @@ async def judge_item(call: JudgeCall) -> Judged:
         },
     )
     return Judged(call.item_id, call.model, True, judgment.score, reply.cost_usd)
+
+
+def _batches_client() -> Batches:
+    client = _models_client()
+    if not hasattr(client, "submit_batch"):
+        raise RuntimeError("this models client cannot send batches")
+    return client  # type: ignore[return-value]
+
+
+def _judgment_failed(
+    run_id: str, model: str, item_id: str, error: str, cost: float = 0.0
+) -> Judged:
+    record = {"ok": False, "score": 0, "reason": "", "cost_usd": cost, "error": error}
+    _write(judgment_path(run_id, model, item_id), record)
+    return Judged(item_id, model, False, 0, cost, error)
+
+
+def _chunks(work: list[Any]) -> list[list[Any]]:
+    """Work split into batches no bigger than the gateway takes."""
+    chunks: list[list[Any]] = [[]]
+    size = 0
+    for entry in work:
+        weight = len(json.dumps(entry[2])) + 200
+        if chunks[-1] and (size + weight > BATCH_BYTES or len(chunks[-1]) >= BATCH_REQUESTS):
+            chunks.append([])
+            size = 0
+        chunks[-1].append(entry)
+        size += weight
+    return [chunk for chunk in chunks if chunk]
+
+
+@activity.defn
+async def submit_judging(call: JudgeBatchCall) -> JudgingSent:
+    """Send a run's judgments as batches. A judgment kept from an earlier try is not sent
+    again, and a retry of this activity gets back the batches the last try sent, by their
+    idempotency keys, instead of paying for them twice. A batch is sent only if its worst
+    case fits in what is left under the run's cap."""
+    items = _suite(call.suite_path).by_id()
+    judged: list[Judged] = []
+    pending: list[tuple[str, str, list[dict[str, str]]]] = []
+    for item_id, model in call.pairs:
+        kept = _read(judgment_path(call.run_id, model, item_id))
+        if kept is not None and kept["ok"]:
+            judged.append(Judged(item_id, model, True, kept["score"], kept["cost_usd"]))
+            continue
+        answer = _read(answer_path(call.run_id, model, item_id))
+        if not answer or not answer["ok"]:
+            judged.append(Judged(item_id, model, False, error="no answer to judge"))
+            continue
+        item = items[item_id]
+        messages = graders.judge_messages(item.messages, item.reference, answer["text"])
+        pending.append((item_id, model, messages))
+    chunks = _chunks(pending)
+    # Tied to this execution of the workflow: a retried activity finds its batches again,
+    # while a later rerun of the run sends new ones for whatever is still unjudged.
+    execution = activity.info().workflow_run_id
+    client = _batches_client()
+    batches: list[JudgeBatch] = []
+    errors: list[str] = []
+    room = call.room_usd
+    for number, chunk in enumerate(chunks):
+        named = [(f"j{i}", item_id, model, msgs) for i, (item_id, model, msgs) in enumerate(chunk)]
+        name = hashlib.sha256(f"{execution}:{call.judge_model}:{number}".encode()).hexdigest()
+        reason = "not sent: the run's cap is used up" if room <= 0 else ""
+        if not reason:
+            try:
+                state = await _beating(
+                    client.submit_batch(
+                        call.judge_model,
+                        [(cid, msgs) for cid, _, _, msgs in named],
+                        task="eval.judge",
+                        session=f"eval:{call.run_id}",
+                        idempotency_key=f"judge-{name[:40]}",
+                        max_cost_usd=round(room, 6),
+                    )
+                )
+            except ModelError as err:
+                if err.retryable and activity.info().attempt < MAX_ATTEMPTS:
+                    raise
+                reason = str(err)
+                if "max_cost_usd" in reason:
+                    reason += "; that is what is left under the run's cap, so raise --cap"
+        if reason:
+            errors.append(f"batch {number + 1} of {len(chunks)} ({len(chunk)} judgments): {reason}")
+            judged.extend(_judgment_failed(call.run_id, m, i, reason) for _, i, m, _ in named)
+            continue
+        room -= state.estimate_usd
+        batches.append(
+            JudgeBatch(
+                call.run_id,
+                call.suite_path,
+                call.judge_model,
+                state.batch_id,
+                [[cid, item_id, model] for cid, item_id, model, _ in named],
+                state.estimate_usd,
+            )
+        )
+    return JudgingSent(batches, judged, errors)
+
+
+@activity.defn
+async def collect_judging(batch: JudgeBatch) -> Collected:
+    """Once a batch has ended, write its judgments to the run's folder, then delete it at
+    the gateway so the provider no longer holds the prompts and answers."""
+    client = _batches_client()
+    state = await _beating(client.batch(batch.batch_id))
+    if state.status in ("submitted", "in_progress"):
+        return Collected(False)
+    if state.status == "deleted":
+        # An earlier try saved the judgments, then deleted the batch.
+        judged = []
+        for _, item_id, model in batch.items:
+            kept = _read(judgment_path(batch.run_id, model, item_id))
+            if kept is None:
+                judged.append(Judged(item_id, model, False, error="the batch was deleted"))
+            else:
+                judged.append(
+                    Judged(
+                        item_id, model, kept["ok"], kept["score"], kept["cost_usd"], kept["error"]
+                    )
+                )
+        return Collected(True, judged)
+    replies = {reply.custom_id: reply for reply in state.replies}
+    judged = []
+    for custom_id, item_id, model in batch.items:
+        reply = replies.get(custom_id)
+        if reply is None or not reply.ok:
+            error = f"batch: {reply.error if reply else 'no result for this judgment'}"
+            cost = reply.cost_usd if reply else 0.0
+            judged.append(_judgment_failed(batch.run_id, model, item_id, error, cost))
+            continue
+        try:
+            judgment = graders.parse_judgment(reply.text)
+        except ValueError as err:
+            judged.append(_judgment_failed(batch.run_id, model, item_id, str(err), reply.cost_usd))
+            continue
+        _write(
+            judgment_path(batch.run_id, model, item_id),
+            {
+                "ok": True,
+                "score": judgment.score,
+                "reason": judgment.reason,
+                "cost_usd": reply.cost_usd,
+                "error": "",
+                "batch_id": batch.batch_id,
+            },
+        )
+        judged.append(Judged(item_id, model, True, judgment.score, reply.cost_usd))
+    try:
+        await client.delete_batch(batch.batch_id)
+    except ModelError as err:
+        activity.logger.warning("could not delete batch %s: %s", batch.batch_id, err)
+    return Collected(True, judged)
 
 
 @activity.defn

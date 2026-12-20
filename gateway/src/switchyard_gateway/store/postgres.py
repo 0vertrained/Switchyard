@@ -9,7 +9,7 @@ from typing import Any
 
 import asyncpg
 
-from ..records import KeyRecord, RequestRecord, Sample
+from ..records import BatchRecord, KeyRecord, RequestRecord, Sample
 from .base import KEY_CHANGES, StoreUnavailable
 
 _MIGRATION_LOCK = 0x5357_4954  # "SWIT": one lock id for schema changes across replicas
@@ -57,6 +57,7 @@ _REQUEST_COLUMNS = (
     "error_type",
     "replica_id",
     "session",
+    "batch_id",
 )
 
 _INSERT_AUDIT = (
@@ -137,6 +138,34 @@ def _key_from_row(row: asyncpg.Record) -> KeyRecord:
         sample_rate=float(row["sample_rate"]),
         created_at=row["created_at"],
         revoked_at=row["revoked_at"],
+    )
+
+
+_BATCH_COLUMNS = (
+    "batch_id, ts, key_id, team, task, session, route, provider, model, provider_batch_id, "
+    "idempotency_key, items, estimate_usd, status, cost_usd, accounted_at, deleted"
+)
+
+
+def _batch_from_row(row: asyncpg.Record) -> BatchRecord:
+    return BatchRecord(
+        batch_id=row["batch_id"],
+        ts=row["ts"],
+        key_id=row["key_id"],
+        team=row["team"],
+        task=row["task"],
+        session=row["session"],
+        route=row["route"],
+        provider=row["provider"],
+        model=row["model"],
+        provider_batch_id=row["provider_batch_id"],
+        idempotency_key=row["idempotency_key"],
+        items=json.loads(row["items"]),
+        estimate_usd=float(row["estimate_usd"]),
+        status=row["status"],
+        cost_usd=float(row["cost_usd"]),
+        accounted_at=row["accounted_at"],
+        deleted=row["deleted"],
     )
 
 
@@ -304,6 +333,7 @@ class PostgresStore:
                 r.error_type,
                 r.replica_id,
                 r.session,
+                r.batch_id,
             )
             for r in records
         ]
@@ -466,6 +496,72 @@ class PostgresStore:
             }
             for r in rows
         ]
+
+    async def create_batch(self, record: BatchRecord) -> None:
+        await self._execute(
+            f"INSERT INTO batches ({_BATCH_COLUMNS}) "  # noqa: S608
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, "
+            "$13, $14, $15, $16, $17)",
+            record.batch_id,
+            record.ts,
+            record.key_id,
+            record.team,
+            record.task,
+            record.session,
+            record.route,
+            record.provider,
+            record.model,
+            record.provider_batch_id,
+            record.idempotency_key,
+            json.dumps(record.items),
+            record.estimate_usd,
+            record.status,
+            record.cost_usd,
+            record.accounted_at,
+            record.deleted,
+        )
+
+    async def get_batch(self, batch_id: str) -> BatchRecord | None:
+        rows = await self._fetch(
+            f"SELECT {_BATCH_COLUMNS} FROM batches WHERE batch_id = $1",  # noqa: S608
+            batch_id,
+        )
+        return _batch_from_row(rows[0]) if rows else None
+
+    async def find_batch(self, key_id: str, idempotency_key: str) -> BatchRecord | None:
+        rows = await self._fetch(
+            f"SELECT {_BATCH_COLUMNS} FROM batches "  # noqa: S608
+            "WHERE key_id = $1 AND idempotency_key = $2 AND idempotency_key <> ''",
+            key_id,
+            idempotency_key,
+        )
+        return _batch_from_row(rows[0]) if rows else None
+
+    async def open_batches(self) -> list[BatchRecord]:
+        rows = await self._fetch(
+            f"SELECT {_BATCH_COLUMNS} FROM batches WHERE status = 'open' ORDER BY ts"  # noqa: S608
+        )
+        return [_batch_from_row(r) for r in rows]
+
+    async def open_batch_estimates(self) -> dict[str, float]:
+        rows = await self._fetch(
+            "SELECT key_id, sum(estimate_usd)::float8 AS estimate FROM batches "
+            "WHERE status = 'open' GROUP BY key_id"
+        )
+        return {r["key_id"]: r["estimate"] for r in rows}
+
+    async def account_batch(self, batch_id: str, cost_usd: float, at: datetime) -> bool:
+        rows = await self._fetch(
+            "UPDATE batches SET status = 'accounted', cost_usd = $2, accounted_at = $3 "
+            "WHERE batch_id = $1 AND status = 'open' RETURNING batch_id",
+            batch_id,
+            cost_usd,
+            at,
+        )
+        return bool(rows)
+
+    async def mark_batch_deleted(self, batch_id: str) -> None:
+        await self._execute("UPDATE batches SET deleted = true WHERE batch_id = $1", batch_id)
 
     async def heartbeat(self, replica_id: str) -> None:
         await self._execute(

@@ -40,6 +40,45 @@ class Models(Protocol):
     ) -> Reply: ...
 
 
+@dataclass(frozen=True)
+class BatchReply:
+    custom_id: str
+    ok: bool
+    text: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class BatchState:
+    batch_id: str
+    # submitted or in_progress while it runs, then ended (with replies), or deleted
+    status: str
+    estimate_usd: float = 0.0
+    replies: tuple[BatchReply, ...] = ()
+
+
+class Batches(Protocol):
+    """Many calls sent at once to a provider's batch API, through the gateway."""
+
+    async def submit_batch(
+        self,
+        model: str,
+        requests: list[tuple[str, list[dict[str, str]]]],
+        *,
+        task: str,
+        session: str,
+        idempotency_key: str,
+        max_cost_usd: float,
+    ) -> BatchState: ...
+
+    async def batch(self, batch_id: str) -> BatchState: ...
+
+    async def delete_batch(self, batch_id: str) -> None: ...
+
+
 class Gateway:
     """The models, as Switchyard serves them."""
 
@@ -76,13 +115,7 @@ class Gateway:
         except httpx.HTTPError as exc:
             raise ModelError(f"the gateway could not be reached: {exc}", retryable=True) from exc
         latency_ms = (time.perf_counter() - started) * 1000
-        if response.status_code != 200:
-            detail = _error_text(response)
-            # A spent budget or a model the key may not call will not change by asking again.
-            retryable = response.status_code in (408, 409, 502, 503, 504) or (
-                response.status_code == 429 and "budget" not in detail.lower()
-            )
-            raise ModelError(f"HTTP {response.status_code}: {detail}", retryable=retryable)
+        _check(response)
         data = response.json()
         choice = (data.get("choices") or [{}])[0]
         usage = data.get("usage") or {}
@@ -96,8 +129,86 @@ class Gateway:
             model=response.headers.get("X-Switchyard-Model", model),
         )
 
+    async def submit_batch(
+        self,
+        model: str,
+        requests: list[tuple[str, list[dict[str, str]]]],
+        *,
+        task: str,
+        session: str,
+        idempotency_key: str,
+        max_cost_usd: float,
+    ) -> BatchState:
+        body = {
+            "model": model,
+            "requests": [
+                {"custom_id": cid, "body": {"messages": msgs, "max_tokens": self.max_tokens}}
+                for cid, msgs in requests
+            ],
+            "idempotency_key": idempotency_key,
+            "max_cost_usd": max_cost_usd,
+        }
+        response = await self._send(
+            "POST",
+            "/batches",
+            json=body,
+            headers={"X-Switchyard-Task": task, "X-Switchyard-Session": session},
+        )
+        return _batch_state(response.json())
+
+    async def batch(self, batch_id: str) -> BatchState:
+        return _batch_state((await self._send("GET", f"/batches/{batch_id}")).json())
+
+    async def delete_batch(self, batch_id: str) -> None:
+        await self._send("DELETE", f"/batches/{batch_id}")
+
+    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            response = await self._client.request(method, f"{self.base_url}{path}", **kwargs)
+        except httpx.HTTPError as exc:
+            raise ModelError(f"the gateway could not be reached: {exc}", retryable=True) from exc
+        _check(response)
+        return response
+
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _check(response: httpx.Response) -> None:
+    if response.status_code == 200:
+        return
+    detail = _error_text(response)
+    # A spent budget or a model the key may not call will not change by asking again.
+    retryable = response.status_code in (408, 409, 502, 503, 504) or (
+        response.status_code == 429 and "budget" not in detail.lower()
+    )
+    raise ModelError(f"HTTP {response.status_code}: {detail}", retryable=retryable)
+
+
+def _batch_state(data: dict[str, Any]) -> BatchState:
+    replies = []
+    for result in data.get("results") or []:
+        body = result.get("response") or {}
+        choice = (body.get("choices") or [{}])[0]
+        usage = body.get("usage") or {}
+        error = result.get("error") or {}
+        replies.append(
+            BatchReply(
+                custom_id=str(result.get("custom_id") or ""),
+                ok=bool(result.get("ok")),
+                text=str((choice.get("message") or {}).get("content") or ""),
+                input_tokens=int(usage.get("prompt_tokens") or 0),
+                output_tokens=int(usage.get("completion_tokens") or 0),
+                cost_usd=float(result.get("cost_usd") or 0.0),
+                error=str(error.get("message") or ""),
+            )
+        )
+    return BatchState(
+        batch_id=str(data.get("id") or ""),
+        status=str(data.get("status") or ""),
+        estimate_usd=float(data.get("estimate_usd") or 0.0),
+        replies=tuple(replies),
+    )
 
 
 def _error_text(response: httpx.Response) -> str:

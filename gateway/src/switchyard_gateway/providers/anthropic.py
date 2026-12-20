@@ -18,10 +18,20 @@ import httpx
 
 from ..config import ProviderConfig
 from ..records import Usage
-from .base import ProviderError, error_from_exception, error_from_response, open_sse
+from .base import (
+    BatchResult,
+    BatchStatus,
+    ProviderError,
+    error_from_exception,
+    error_from_response,
+    open_sse,
+)
 
 API_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = 1024
+# The Message Batches API charges half the usual price for every token, in and out.
+BATCH_PRICE_FACTOR = 0.5
+_BATCHES = "/v1/messages/batches"
 
 _FINISH = {
     "end_turn": "stop",
@@ -302,5 +312,81 @@ class AnthropicProvider:
             ),
         )
 
+    # ---- the Message Batches API --------------------------------------------------
+
+    batch_price_factor = BATCH_PRICE_FACTOR
+
+    def answer_limit(self, body: dict[str, Any]) -> int:
+        return int(body.get("max_completion_tokens") or body.get("max_tokens") or self._max_tokens)
+
+    async def _call(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            async with asyncio.timeout(self.config.timeouts.total):
+                response = await self._client.request(method, path, headers=self._headers, **kwargs)
+        except (TimeoutError, httpx.HTTPError) as exc:
+            raise error_from_exception(exc) from exc
+        if response.status_code != 200:
+            raise error_from_response(response, response.content)
+        return response
+
+    async def submit_batch(self, model: str, bodies: list[dict[str, Any]]) -> str:
+        requests = []
+        for position, body in enumerate(bodies):
+            params = to_anthropic(body, model, stream=False, max_tokens=self._max_tokens)
+            params.pop("stream", None)  # a batched request may not ask for a stream
+            # The provider sees each request's position, never the caller's own id.
+            requests.append({"custom_id": f"r{position}", "params": params})
+        response = await self._call("POST", _BATCHES, json={"requests": requests})
+        batch_id = str(response.json().get("id") or "")
+        if not batch_id:
+            raise ProviderError("upstream sent a batch without an id", kind="upstream_bad_response")
+        return batch_id
+
+    async def batch_status(self, provider_batch_id: str) -> BatchStatus:
+        data = (await self._call("GET", f"{_BATCHES}/{_safe_id(provider_batch_id)}")).json()
+        status = "ended" if data.get("processing_status") == "ended" else "in_progress"
+        counts = {k: int(v) for k, v in (data.get("request_counts") or {}).items()}
+        return BatchStatus(status=status, counts=counts)
+
+    async def batch_results(self, provider_batch_id: str) -> dict[int, BatchResult]:
+        # The results path is built here, not taken from the batch's results_url, so the
+        # gateway only ever sends its API key to the provider's own base URL.
+        response = await self._call("GET", f"{_BATCHES}/{_safe_id(provider_batch_id)}/results")
+        results: dict[int, BatchResult] = {}
+        for line in response.text.splitlines():
+            if not line.strip():
+                continue
+            entry = json.loads(line)
+            custom_id = str(entry.get("custom_id") or "")
+            if not (custom_id.startswith("r") and custom_id[1:].isdigit()):
+                continue
+            result = entry.get("result") or {}
+            kind = result.get("type")
+            if kind == "succeeded":
+                message = result.get("message") or {}
+                body, usage = from_anthropic(message, str(message.get("model") or ""))
+                results[int(custom_id[1:])] = BatchResult(ok=True, body=body, usage=usage)
+            else:
+                error = ((result.get("error") or {}).get("error")) or {}
+                results[int(custom_id[1:])] = BatchResult(
+                    ok=False,
+                    error=str(error.get("message") or kind or "no result")[:500],
+                    error_type=f"batch_{kind or 'unknown'}",
+                )
+        return results
+
+    async def cancel_batch(self, provider_batch_id: str) -> None:
+        await self._call("POST", f"{_BATCHES}/{_safe_id(provider_batch_id)}/cancel")
+
+    async def delete_batch(self, provider_batch_id: str) -> None:
+        await self._call("DELETE", f"{_BATCHES}/{_safe_id(provider_batch_id)}")
+
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def _safe_id(provider_batch_id: str) -> str:
+    """A batch id as a single path segment: nothing in it can reach another endpoint."""
+    if not provider_batch_id or not all(c.isalnum() or c in "_-" for c in provider_batch_id):
+        raise ProviderError("not a batch id", kind="invalid_request", fallback=False)
+    return provider_batch_id

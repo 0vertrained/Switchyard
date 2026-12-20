@@ -19,6 +19,11 @@ class RunSpec:
     judge_model: str = ""
     cap_usd: float = 1.0
     concurrency: int = 4
+    # Judge through the provider's batch API: half the price, answered within hours, not
+    # seconds. Only for judges whose provider has one (Anthropic's, at the gateway).
+    batch: bool = False
+    # How long the workflow waits between asking whether a batch has ended.
+    poll_seconds: float = 60.0
 
 
 @dataclass
@@ -56,6 +61,45 @@ class Judged:
     score: int = 0
     cost_usd: float = 0.0
     error: str = ""
+
+
+@dataclass
+class JudgeBatchCall:
+    """Every answer of a run to be judged in batches: [item_id, model] pairs."""
+
+    run_id: str
+    suite_path: str
+    judge_model: str
+    pairs: list[list[str]]
+    # What is left under the run's cap. A batch is sent only if its worst case fits.
+    room_usd: float
+
+
+@dataclass
+class JudgeBatch:
+    """One batch at the gateway, and what each of its requests is: [custom_id, item_id,
+    model]."""
+
+    run_id: str
+    suite_path: str
+    judge_model: str
+    batch_id: str
+    items: list[list[str]]
+    estimate_usd: float = 0.0
+
+
+@dataclass
+class JudgingSent:
+    batches: list[JudgeBatch]
+    # Judgments already made by an earlier try of the run, and ones that could not be sent.
+    judged: list[Judged] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Collected:
+    done: bool  # False while the batch is still running
+    judged: list[Judged] = field(default_factory=list)
 
 
 @dataclass

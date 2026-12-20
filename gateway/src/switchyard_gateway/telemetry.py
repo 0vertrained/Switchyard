@@ -145,6 +145,12 @@ class Metrics:
             "Requests whose content was kept for evaluation.",
             registry=r,
         )
+        self.batches = Counter(
+            "switchyard_batches_total",
+            "Batches sent to a provider's batch API, and batches whose results were counted.",
+            ["provider", "event"],
+            registry=r,
+        )
 
 
 class TaskLabels:

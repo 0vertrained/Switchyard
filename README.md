@@ -44,6 +44,9 @@ the self-hosted tier come after (see [Roadmap](#roadmap)).
   (`X-Switchyard-Task`) and the session it belongs to (`X-Switchyard-Session`), such as an
   agent's role and run. The ledger, the dashboards and the admin API then show cost,
   tokens and latency per task and per session.
+- **Batches at half the price.** `POST /v1/batches` sends many requests to Anthropic's batch
+  API at once, under the same keys, allowlists and budgets; a batch reserves its worst case
+  against the key's budget until its results are counted, once, in the ledger.
 - **Samples for evaluation, only by opt-in.** A key can keep a share of its requests'
   content, redacted and deleted after 30 days, for the eval engine to grade. Sensitive
   keys never can.

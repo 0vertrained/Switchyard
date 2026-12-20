@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from typing import Any, Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
@@ -112,6 +113,53 @@ class Provider(Protocol):
     ) -> UpstreamStream: ...
 
     async def aclose(self) -> None: ...
+
+
+@dataclass(slots=True)
+class BatchStatus:
+    """Where a provider's batch is: "in_progress" (or canceling) until every request has a
+    result, then "ended". counts holds the provider's own tallies."""
+
+    status: str
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class BatchResult:
+    """One request's result, in OpenAI chat format when it succeeded. Requests that errored,
+    were canceled or expired have no body and are not billed."""
+
+    ok: bool
+    body: dict[str, Any] | None = None
+    usage: Usage = field(default_factory=Usage)
+    error: str = ""
+    error_type: str = ""
+
+
+@runtime_checkable
+class BatchProvider(Protocol):
+    """A provider with a batch API: requests answered within hours at a lower price."""
+
+    # What a batched token costs as a share of the same token sent alone.
+    batch_price_factor: float
+
+    def answer_limit(self, body: dict[str, Any]) -> int:
+        """The most tokens the provider will be asked to write for this request."""
+        ...
+
+    async def submit_batch(self, model: str, bodies: list[dict[str, Any]]) -> str:
+        """Send the requests, in order, and return the provider's batch id."""
+        ...
+
+    async def batch_status(self, provider_batch_id: str) -> BatchStatus: ...
+
+    async def batch_results(self, provider_batch_id: str) -> dict[int, BatchResult]:
+        """Every request's result by its position in the batch as sent."""
+        ...
+
+    async def cancel_batch(self, provider_batch_id: str) -> None: ...
+
+    async def delete_batch(self, provider_batch_id: str) -> None: ...
 
 
 class _Primeable(Protocol):

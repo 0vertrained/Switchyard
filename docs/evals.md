@@ -144,6 +144,29 @@ bash ~/Switchyard/deploy/mac/evals.sh panel ensemble-YYYYMMDD --report      # th
   two finished runs. Choose judges unlike the model whose answers they grade where you can: a judge tends
   to like its own family's answers, so Claude judges grading Claude's fallback answers run a little kind.
 
+### Judging in batches, at half the price
+
+Judging is most of what an eval costs, and nobody waits on a judge. `--batch` sends a run's judgments
+through Anthropic's batch API, by way of the gateway (ADR 0008), at half the price:
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh panel ensemble-YYYYMMDD --batch --cap 12    # both judges, side by side
+bash ~/Switchyard/deploy/mac/evals.sh judge ensemble-YYYYMMDD --batch --cap 6     # one judge
+```
+
+- All of a run's judgments go at once, in as few batches as the gateway takes, and the run checks on them
+  every minute until they end. Most end within the hour; any not done in a day expire, unbilled, and show
+  as unjudged, so running the same run again judges just those.
+- A batch is sent only if its worst case fits under the run's cap and the eval key's daily budget: every
+  prompt at one token per two and a half characters and every judgment as long as it may be (4,096
+  tokens). That is about twice the likely cost, so set `--cap` and the key's budget with it in mind; the
+  run says how much it needed when the cap is too low. For the 142 answers in `ensemble-20261220` the worst
+  case is $5.33 for Sonnet 5.5 and $10.65 for Opus 5.5, against about $2.60 and $5.13 likely. The eval
+  key's default budget, $5 a day, is too small for either worst case, and so is the panel's default cap.
+- Once a batch's judgments are saved in the run's folder, the run deletes the batch, so Anthropic stops
+  holding the prompts and answers (it would keep them 29 days otherwise).
+- Only judges whose provider has a batch API can batch, which today means the Anthropic models.
+
 ## Regression gates
 
 A change to a route, a prompt or a model should not quietly make answers worse. Keep a good run as the
@@ -199,8 +222,12 @@ Compose stack.
 
 `evals/tests` runs whole runs on a real Temporal dev server, with fake models: four models finish; the cap
 stops new calls and the cut falls evenly across models; a call that fails for good is recorded and the run
-goes on; a judge grades; recorded answers are judged without a single call to a model; and a worker killed
-with calls in flight is replaced by another that finishes the run with every answer paid for once. The
+goes on; a judge grades, one call at a time or in batches; a batch whose worst case is over the cap is not
+sent, and a rerun with a higher cap judges what it left; recorded answers are judged without a single call
+to a model; and a worker killed with calls in flight is replaced by another that finishes the run with
+every answer paid for once. The gateway's batches are tested against a fake of Anthropic's batch API:
+counted once however often they are read, refused when their worst case would overspend, never sent twice
+under one idempotency key, counted by the sweep when nobody reads them, and readable only by their key. The
 agreement numbers are checked against hand-worked cases, and the grading page's API against a live server.
 The gate is checked on runs with a real drop, a drop within the tolerance, a drop chance could explain,
 more failed calls, dearer answers, items the cap left out, a missing model and a different suite, and its
@@ -210,6 +237,5 @@ commands on their exit codes. CI also runs the smoke suite through the real gate
 
 - About a hundred of Ensemble's answers graded by two judges, with the disputed ones graded by hand, and
   the judges' agreement written up.
-- Provider batch APIs, for suites big enough that half-price batch calls matter.
 - Results in Cloud Storage and BigQuery arrive with the warehouse (Phase 4); for now they stay as Parquet
   in the run's folder.

@@ -10,15 +10,20 @@
 #   bash ~/Switchyard/deploy/mac/evals.sh samples [--limit 200]  Ensemble's sampled calls, as a suite
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE            grade its answers by hand at http://localhost:8899
 #                                [--target 100] [--order balanced|task|suite]  one role at a time with task
-#   bash ~/Switchyard/deploy/mac/evals.sh judge SUITE [--judge MODEL] [--cap 3.00]
+#   bash ~/Switchyard/deploy/mac/evals.sh judge SUITE [--judge MODEL] [--cap 3.00] [--batch]
 #                                                              a judge grades the same answers (Sonnet 5.5 by default)
 #   bash ~/Switchyard/deploy/mac/evals.sh agreement SUITE        how far the judge's grades match yours
 #
 # Or two judges, and you grade only the answers they disagree on:
 #
-#   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE [--judges A,B] [--cap 3.00]
+#   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE [--judges A,B] [--cap 3.00] [--batch]
 #                                                              both judges grade it (Sonnet 5.5 and Opus 5.5
 #                                                              by default, each within the cap), then the result
+#
+# --batch sends the judgments through Anthropic's batch API: half the price, but they take
+# minutes to hours, not seconds (most end within the hour, a few take up to a day). A batch
+# is sent only if its worst case, every judgment as long as it is allowed to be, fits under
+# the cap and the eval key's daily budget; that worst case is about twice the likely cost.
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE --disputed  grade just the answers they disagree on
 #   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE --report    the result again, with your grades, no new runs
 #
@@ -51,6 +56,7 @@ ORDER="balanced"
 JUDGES="anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5"
 DISPUTED=""
 REPORT_ONLY=""
+BATCH=""
 
 ACTION="run"
 case "${1:-}" in
@@ -82,7 +88,8 @@ while [ $# -gt 0 ]; do
     --judges) JUDGES="${2:?--judges needs two models}"; shift ;;
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
-    -h | --help) sed -n '2,37p' "$HERE/evals.sh"; exit 0 ;;
+    --batch) BATCH="--batch" ;;
+    -h | --help) sed -n '2,42p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -201,7 +208,7 @@ case "$ACTION" in
     start_worker
     # "recorded" grades the answers the suite holds: nothing is asked again, only judged.
     compose exec -T evals switchyard-evals run "$path" --models recorded \
-      --grader judge --judge "$JUDGE" --cap "${CAP:-3.00}"
+      --grader judge --judge "$JUDGE" --cap "${CAP:-3.00}" ${BATCH:+"$BATCH"}
     echo
     echo "Compare with your grades:  bash $HERE/evals.sh agreement ${SUITE%.*}"
     ;;
@@ -217,12 +224,29 @@ case "$ACTION" in
       esac
       ensure_key "$JUDGES"
       start_worker
-      for judge in ${JUDGES//,/ }; do
-        echo "Judging with $judge."
+      judge_with() {
         compose exec -T evals switchyard-evals run "$path" --models recorded \
-          --grader judge --judge "$judge" --cap "${CAP:-3.00}"
+          --grader judge --judge "$1" --cap "${CAP:-3.00}" ${BATCH:+"$BATCH"}
+      }
+      if [ -n "$BATCH" ]; then
+        # Batched judges spend their time waiting on the provider, so both wait at once.
+        pids=""
+        for judge in ${JUDGES//,/ }; do
+          echo "Sending $judge's judgments as a batch."
+          judge_with "$judge" &
+          pids="$pids $!"
+        done
+        failed=""
+        for pid in $pids; do wait "$pid" || failed=yes; done
+        [ -z "$failed" ] || { echo "A judge's run failed; see above." >&2; exit 1; }
         echo
-      done
+      else
+        for judge in ${JUDGES//,/ }; do
+          echo "Judging with $judge."
+          judge_with "$judge"
+          echo
+        done
+      fi
     else
       compose build --quiet evals
     fi

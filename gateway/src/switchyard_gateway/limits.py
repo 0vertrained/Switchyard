@@ -77,6 +77,9 @@ class BudgetTracker:
         self.day: date = datetime.now(UTC).date()
         self._settled: dict[str, float] = {}
         self._pending: dict[str, float] = {}
+        # What batches sent but not yet counted could still cost, per key. Not reset at
+        # midnight: a batch sent late in the day is charged to the day its results arrive.
+        self._reserved: dict[str, float] = {}
 
     def _roll(self, today: date) -> None:
         if today != self.day:
@@ -88,10 +91,29 @@ class BudgetTracker:
         self._roll(today or datetime.now(UTC).date())
         return self._settled.get(key_id, 0.0) + self._pending.get(key_id, 0.0)
 
+    def committed(self, key_id: str, today: date | None = None) -> float:
+        """Today's spend plus the most that open batches can still add to it."""
+        return self.spent(key_id, today) + self._reserved.get(key_id, 0.0)
+
     def allows(self, key_id: str, budget: float | None, today: date | None = None) -> bool:
         if budget is None:
             return True
-        return self.spent(key_id, today) < budget
+        return self.committed(key_id, today) < budget
+
+    def reserve(self, key_id: str, amount: float) -> None:
+        if amount > 0:
+            self._reserved[key_id] = self._reserved.get(key_id, 0.0) + amount
+
+    def release(self, key_id: str, amount: float) -> None:
+        left = self._reserved.get(key_id, 0.0) - amount
+        if left > 1e-12:
+            self._reserved[key_id] = left
+        else:
+            self._reserved.pop(key_id, None)
+
+    def set_reserved(self, totals: dict[str, float]) -> None:
+        """Replace reservations with the database's view of open batches."""
+        self._reserved = {k: v for k, v in totals.items() if v > 0}
 
     def add_pending(self, key_id: str, cost: float, day: date) -> None:
         self._roll(datetime.now(UTC).date())

@@ -9,6 +9,8 @@ Order of checks for POST /v1/chat/completions, cheapest first:
 
 Only requests that get past step 6 are written to the ledger. Refusals are counted in
 metrics instead, so a flood of bad requests cannot turn into a flood of database writes.
+
+Batches (POST /v1/batches) pass the same checks in the same order; see batches.py.
 """
 
 from __future__ import annotations
@@ -234,6 +236,9 @@ class Gateway:
             settings.response_cache_entries, settings.response_cache_ttl_seconds
         )
         self.task_labels = TaskLabels(settings.task_label_limit)
+        from .batches import Batches  # here, not at the top: batches imports this module
+
+        self.batches = Batches(self)
         self.inflight = 0
         self.started = False
         self._hash_key = settings.prompt_hash_key.encode() if settings.prompt_hash_key else None
@@ -255,6 +260,7 @@ class Gateway:
         try:
             await self.keys.refresh()
             await self.ledger.refresh_budgets()
+            self.budgets.set_reserved(await self.store.open_batch_estimates())
             await self._heartbeat_once()
         except StoreUnavailable as exc:
             log.warning("could not load keys at startup: %s", exc)
@@ -266,6 +272,7 @@ class Gateway:
             ),
             asyncio.create_task(self._heartbeat_loop(), name="heartbeat"),
             asyncio.create_task(self._purge_loop(), name="purge"),
+            asyncio.create_task(self.batches.run(self.settings.batch_poll_seconds), name="batches"),
         ]
         self.started = True
 
@@ -291,6 +298,7 @@ class Gateway:
             try:
                 await self.keys.refresh()
                 await self.ledger.refresh_budgets()
+                self.budgets.set_reserved(await self.store.open_batch_estimates())
             except StoreUnavailable as exc:
                 log.warning("refresh failed, serving cached keys: %s", exc)
             except Exception:
@@ -857,24 +865,39 @@ class Gateway:
             replica_id=self.settings.replica_id,
             session=call.session,
         )
+        self.account(record, latency=latency, ttft=ttft, overhead=overhead)
+
+    def account(
+        self,
+        record: RequestRecord,
+        *,
+        latency: float | None,
+        ttft: float | None = None,
+        overhead: float | None = None,
+    ) -> None:
+        """Write a finished request to the ledger and request log, and count it in metrics.
+        latency is None for a batched request, whose hours in a provider's queue would
+        swamp the latency histograms."""
         self.ledger.record(record)
         self.request_log.record(record)
 
         m = self.metrics
-        m.requests.labels(call.route, target.provider, target.model, outcome).inc()
-        m.latency.labels(call.route, outcome).observe(latency)
-        if ttft is not None:
-            m.ttft.labels(call.route).observe(ttft)
-        if outcome == "ok" and not cache_hit:
-            m.overhead.observe(overhead)
-        task = self.task_labels(call.task)
+        outcome, provider, model = record.outcome, record.provider, record.model
+        m.requests.labels(record.route, provider, model, outcome).inc()
+        task = self.task_labels(record.task)
         m.task_requests.labels(task, outcome).inc()
-        m.task_latency.labels(task).observe(latency)
-        if not cache_hit:
-            m.tokens.labels(target.provider, target.model, "input").inc(usage.input_tokens)
-            m.tokens.labels(target.provider, target.model, "output").inc(usage.output_tokens)
-            m.task_tokens.labels(task, "input").inc(usage.input_tokens)
-            m.task_tokens.labels(task, "output").inc(usage.output_tokens)
-            if cost > 0:
-                m.cost.labels(target.provider, target.model).inc(cost)
-                m.task_cost.labels(task).inc(cost)
+        if latency is not None:
+            m.latency.labels(record.route, outcome).observe(latency)
+            m.task_latency.labels(task).observe(latency)
+        if ttft is not None:
+            m.ttft.labels(record.route).observe(ttft)
+        if outcome == "ok" and not record.cache_hit and overhead is not None:
+            m.overhead.observe(overhead)
+        if not record.cache_hit:
+            m.tokens.labels(provider, model, "input").inc(record.input_tokens)
+            m.tokens.labels(provider, model, "output").inc(record.output_tokens)
+            m.task_tokens.labels(task, "input").inc(record.input_tokens)
+            m.task_tokens.labels(task, "output").inc(record.output_tokens)
+            if record.cost_usd > 0:
+                m.cost.labels(provider, model).inc(record.cost_usd)
+                m.task_cost.labels(task).inc(record.cost_usd)

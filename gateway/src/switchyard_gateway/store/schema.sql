@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS session text NOT NULL DEFAULT '';
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS batch_id text NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS requests_day_key ON requests (day, key_id);
 CREATE INDEX IF NOT EXISTS requests_session ON requests (session) WHERE session <> '';
@@ -112,3 +113,29 @@ CREATE TABLE IF NOT EXISTS replicas (
     replica_id text PRIMARY KEY,
     last_seen  timestamptz NOT NULL
 );
+
+-- Batches sent to a provider's batch API, kept until their results are counted. No prompt or
+-- response text: items holds each request's caller id and prompt hash, in the order sent.
+CREATE TABLE IF NOT EXISTS batches (
+    batch_id          text PRIMARY KEY,
+    ts                timestamptz NOT NULL,
+    key_id            text NOT NULL,
+    team              text NOT NULL,
+    task              text NOT NULL,
+    session           text NOT NULL,
+    route             text NOT NULL,
+    provider          text NOT NULL,
+    model             text NOT NULL,
+    provider_batch_id text NOT NULL,
+    idempotency_key   text NOT NULL DEFAULT '',
+    items             jsonb NOT NULL,
+    estimate_usd      numeric(16, 8) NOT NULL,
+    status            text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accounted')),
+    cost_usd          numeric(16, 8) NOT NULL DEFAULT 0,
+    accounted_at      timestamptz,
+    deleted           boolean NOT NULL DEFAULT false
+);
+
+CREATE INDEX IF NOT EXISTS batches_open ON batches (key_id) WHERE status = 'open';
+CREATE UNIQUE INDEX IF NOT EXISTS batches_idempotency
+    ON batches (key_id, idempotency_key) WHERE idempotency_key <> '';

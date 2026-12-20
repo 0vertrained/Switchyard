@@ -20,8 +20,24 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from .activities import answer_item, finish, judge_item, list_items
-    from .shapes import MAX_ATTEMPTS, Answered, Finish, ItemCall, JudgeCall, Judged, RunSpec
+    from .activities import (
+        answer_item,
+        collect_judging,
+        finish,
+        judge_item,
+        list_items,
+        submit_judging,
+    )
+    from .shapes import (
+        MAX_ATTEMPTS,
+        Answered,
+        Finish,
+        ItemCall,
+        JudgeBatchCall,
+        JudgeCall,
+        Judged,
+        RunSpec,
+    )
 
 CALLS = RetryPolicy(
     initial_interval=timedelta(seconds=2),
@@ -32,6 +48,8 @@ CALLS = RetryPolicy(
 CALL_TIMEOUT = timedelta(minutes=15)
 # Calls beat every few seconds; one that stops beating this long is moved to another worker.
 HEARTBEAT_TIMEOUT = timedelta(seconds=30)
+# Checks on a batch that may fail in a row (the gateway restarting, say) before it is given up.
+POLL_MISSES = 10
 
 
 @workflow.defn
@@ -64,7 +82,10 @@ class EvalRun:
                 for a in answers
                 if a.ok
             ]
-            await self._spend(spec, judging, self._judge, errors)
+            if spec.batch:
+                await self._judge_in_batches(spec, judging, errors)
+            else:
+                await self._spend(spec, judging, self._judge, errors)
         return await workflow.execute_activity(
             finish,
             Finish(spec, self.spent, not_run, self.spent >= spec.cap_usd, errors[:20]),
@@ -90,6 +111,60 @@ class EvalRun:
                 self.spent += result.cost_usd
                 results.append(result)
         return results
+
+    async def _judge_in_batches(
+        self, spec: RunSpec, judging: list[JudgeCall], errors: list[str]
+    ) -> None:
+        """Send every judgment at once, then check on the batches until they have ended. The
+        run's cap is applied when they are sent: each batch's worst case must fit."""
+        call = JudgeBatchCall(
+            spec.run_id,
+            spec.suite_path,
+            spec.judge_model,
+            [[c.item_id, c.model] for c in judging],
+            max(0.0, spec.cap_usd - self.spent),
+        )
+        try:
+            sent = await workflow.execute_activity(
+                submit_judging,
+                call,
+                start_to_close_timeout=CALL_TIMEOUT,
+                heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                retry_policy=CALLS,
+            )
+        except ActivityError as err:
+            errors.append(f"sending the judgments: {err.cause or err}")
+            return
+        self._count(sent.judged)
+        errors.extend(sent.errors)
+        waiting = {batch.batch_id: batch for batch in sent.batches}
+        misses: dict[str, int] = {}
+        while waiting:
+            await workflow.sleep(timedelta(seconds=spec.poll_seconds))
+            for batch_id, batch in list(waiting.items()):
+                try:
+                    got = await workflow.execute_activity(
+                        collect_judging,
+                        batch,
+                        start_to_close_timeout=CALL_TIMEOUT,
+                        heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                        retry_policy=CALLS,
+                    )
+                except ActivityError as err:
+                    misses[batch_id] = misses.get(batch_id, 0) + 1
+                    if misses[batch_id] >= POLL_MISSES:
+                        errors.append(f"batch {batch_id}: gave up checking: {err.cause or err}")
+                        del waiting[batch_id]
+                    continue
+                misses.pop(batch_id, None)
+                if got.done:
+                    self._count(got.judged)
+                    del waiting[batch_id]
+
+    def _count(self, judged: list[Judged]) -> None:
+        for judgment in judged:
+            self.spent += judgment.cost_usd
+            self.judged += 1 if judgment.ok else 0
 
     async def _answer(self, call: ItemCall, errors: list[str]) -> Answered:
         try:

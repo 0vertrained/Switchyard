@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from typing import Any
 
-from ..records import KeyRecord, RequestRecord, Sample, utcnow
+from ..records import BatchRecord, KeyRecord, RequestRecord, Sample, utcnow
 from .base import KEY_CHANGES, StoreUnavailable
 
 
@@ -19,6 +19,7 @@ class MemoryStore:
         self.samples: dict[str, Sample] = {}
         self.audit: list[dict[str, Any]] = []
         self.replicas: dict[str, float] = {}
+        self.batches: dict[str, BatchRecord] = {}
         self.failing = False
         self._lock = asyncio.Lock()
 
@@ -223,6 +224,65 @@ class MemoryStore:
     async def list_audit(self, limit: int) -> list[dict[str, Any]]:
         self._check()
         return list(reversed(self.audit))[:limit]
+
+    async def create_batch(self, record: BatchRecord) -> None:
+        self._check()
+        async with self._lock:
+            if record.batch_id in self.batches:
+                raise ValueError(f"batch {record.batch_id} already exists")
+            if record.idempotency_key and any(
+                (b.key_id, b.idempotency_key) == (record.key_id, record.idempotency_key)
+                for b in self.batches.values()
+            ):
+                raise ValueError("a batch with this idempotency key already exists")
+            self.batches[record.batch_id] = dataclasses.replace(record, items=list(record.items))
+
+    async def get_batch(self, batch_id: str) -> BatchRecord | None:
+        self._check()
+        record = self.batches.get(batch_id)
+        return dataclasses.replace(record, items=list(record.items)) if record else None
+
+    async def find_batch(self, key_id: str, idempotency_key: str) -> BatchRecord | None:
+        self._check()
+        for record in self.batches.values():
+            if idempotency_key and (record.key_id, record.idempotency_key) == (
+                key_id,
+                idempotency_key,
+            ):
+                return dataclasses.replace(record, items=list(record.items))
+        return None
+
+    async def open_batches(self) -> list[BatchRecord]:
+        self._check()
+        found = [r for r in self.batches.values() if r.status == "open"]
+        return [
+            dataclasses.replace(r, items=list(r.items)) for r in sorted(found, key=lambda r: r.ts)
+        ]
+
+    async def open_batch_estimates(self) -> dict[str, float]:
+        self._check()
+        totals: dict[str, float] = defaultdict(float)
+        for record in self.batches.values():
+            if record.status == "open":
+                totals[record.key_id] += record.estimate_usd
+        return dict(totals)
+
+    async def account_batch(self, batch_id: str, cost_usd: float, at: datetime) -> bool:
+        self._check()
+        async with self._lock:
+            record = self.batches.get(batch_id)
+            if record is None or record.status != "open":
+                return False
+            record.status = "accounted"
+            record.cost_usd = cost_usd
+            record.accounted_at = at
+            return True
+
+    async def mark_batch_deleted(self, batch_id: str) -> None:
+        self._check()
+        record = self.batches.get(batch_id)
+        if record is not None:
+            record.deleted = True
 
     async def heartbeat(self, replica_id: str) -> None:
         self._check()

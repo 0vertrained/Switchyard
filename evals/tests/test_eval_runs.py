@@ -20,7 +20,7 @@ import pytest
 import pytest_asyncio
 from switchyard_evals import activities
 from switchyard_evals.cli import make_worker
-from switchyard_evals.client import ModelError, Reply
+from switchyard_evals.client import BatchReply, BatchState, ModelError, Reply
 from switchyard_evals.shapes import RunSpec
 from switchyard_evals.workflows import EvalRun
 from temporalio.testing import WorkflowEnvironment
@@ -47,6 +47,47 @@ class FakeModels:
         self.block_after = 10**9
         self.judge_budget = 10**9  # judgments allowed before the key's budget is spent
         self.judged = 0
+        # The gateway's batches: what each was sent, how often it was asked about, and
+        # which were deleted. A batch ends on the second time it is asked about.
+        self.sent: dict[str, list[tuple[str, list[dict[str, str]]]]] = {}
+        self.by_name: dict[str, str] = {}
+        self.polls: Counter[str] = Counter()
+        self.deleted: set[str] = set()
+        self.worst_each = 0.01  # each batched judgment's worst case
+
+    async def submit_batch(  # type: ignore[no-untyped-def]
+        self, model, requests, *, task, session, idempotency_key, max_cost_usd
+    ) -> BatchState:
+        assert model == "judge" and task == "eval.judge"
+        estimate = len(requests) * self.worst_each
+        if idempotency_key in self.by_name:
+            return BatchState(self.by_name[idempotency_key], "submitted", estimate)
+        if estimate > max_cost_usd:
+            raise ModelError(
+                f"HTTP 400: this batch could cost up to ${estimate:.4f}, more than "
+                f"max_cost_usd (${max_cost_usd:.4f})",
+                retryable=False,
+            )
+        batch_id = f"batch_{len(self.sent) + 1}"
+        self.sent[batch_id] = list(requests)
+        self.by_name[idempotency_key] = batch_id
+        return BatchState(batch_id, "submitted", estimate)
+
+    async def batch(self, batch_id: str) -> BatchState:
+        if batch_id in self.deleted:
+            return BatchState(batch_id, "deleted")
+        self.polls[batch_id] += 1
+        if self.polls[batch_id] < 2:
+            return BatchState(batch_id, "in_progress")
+        replies = []
+        for custom_id, messages in self.sent[batch_id]:
+            score = 5 if "## The answer to grade\n4" in messages[-1]["content"] else 2
+            reason = json.dumps({"score": score, "reason": "batched"})
+            replies.append(BatchReply(custom_id, True, reason, 50, 10, self.cost / 2))
+        return BatchState(batch_id, "ended", replies=tuple(replies))
+
+    async def delete_batch(self, batch_id: str) -> None:
+        self.deleted.add(batch_id)
 
     async def complete(self, model, messages, *, task, session) -> Reply:  # type: ignore[no-untyped-def]
         content = messages[-1]["content"]
@@ -246,3 +287,61 @@ async def test_judgments_a_spent_budget_refused_are_left_out_then_made_on_a_reru
     assert again["unjudged"] == 0
     rows = pq.read_table(results / "spent" / "results.parquet").to_pylist()
     assert all(r["judge_score"] == 5 and r["judge_error"] == "" for r in rows)
+
+
+async def test_a_judge_grades_in_batches_at_half_the_price(
+    env, suite, results, monkeypatch
+) -> None:
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
+    spec = RunSpec(
+        "batched",
+        str(suite),
+        ["right-1", "wrong"],
+        grader="judge",
+        judge_model="judge",
+        cap_usd=5.0,
+        batch=True,
+        poll_seconds=0.2,
+    )
+    summary = await run(env, spec, f"q-{uuid.uuid4()}")
+
+    assert models.judged == 0, "no judgment was asked for one at a time"
+    (batch_id,) = models.sent
+    assert len(models.sent[batch_id]) == 12, "every answer in one batch"
+    assert models.polls[batch_id] >= 2, "the run waited for the batch to end"
+    assert models.deleted == {batch_id}, "and deleted it once the judgments were saved"
+    scores = {m["model"]: m for m in summary["models"]}
+    assert scores["right-1"]["pass_rate"] == pytest.approx(1 / 6)
+    assert scores["wrong"]["pass_rate"] == 0.0
+    assert scores["right-1"]["judge_cost_usd"] == pytest.approx(0.003), "half of 0.006"
+    rows = pq.read_table(results / "batched" / "results.parquet").to_pylist()
+    assert {r["judge_reason"] for r in rows} == {"batched"}
+
+
+async def test_a_batch_whose_worst_case_is_over_the_cap_is_not_sent(
+    env, tmp_path, results, monkeypatch
+) -> None:
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
+    suite = tmp_path / "recorded.jsonl"
+    suite.write_text("\n".join(json.dumps({**q, "answer": "4"}) for q in QUESTIONS))
+    spec = RunSpec(
+        "capped",
+        str(suite),
+        ["recorded"],
+        grader="judge",
+        judge_model="judge",
+        cap_usd=0.05,  # six judgments could cost up to $0.06
+        batch=True,
+        poll_seconds=0.2,
+    )
+    first = await run(env, spec, f"q-{uuid.uuid4()}")
+    assert not models.sent
+    assert first["models"][0]["unjudged"] == 6
+    assert "raise --cap" in first["models"][0]["first_judge_error"]
+
+    spec.cap_usd = 1.0  # a higher cap, and the same run goes again
+    again = (await run(env, spec, f"q-{uuid.uuid4()}"))["models"][0]
+    assert again["unjudged"] == 0 and again["pass_rate"] == 1.0
+    assert len(models.sent) == 1

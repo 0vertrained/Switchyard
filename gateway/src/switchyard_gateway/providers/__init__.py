@@ -6,10 +6,18 @@ import httpx
 
 from ..config import ProviderConfig
 from .anthropic import AnthropicProvider
-from .base import Provider, ProviderError, UpstreamStream
+from .base import BatchProvider, BatchResult, BatchStatus, Provider, ProviderError, UpstreamStream
 from .openai_compat import OpenAICompatProvider
 
-__all__ = ["Provider", "ProviderError", "UpstreamStream", "build_provider"]
+__all__ = [
+    "BatchProvider",
+    "BatchResult",
+    "BatchStatus",
+    "Provider",
+    "ProviderError",
+    "UpstreamStream",
+    "build_provider",
+]
 
 
 def build_provider(

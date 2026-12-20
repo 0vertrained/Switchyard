@@ -48,6 +48,7 @@ SCHEMA = pa.schema(
         ("prompt_hash", pa.string()),
         ("error_type", pa.string()),
         ("replica_id", pa.string()),
+        ("batch_id", pa.string()),
     ]
 )
 

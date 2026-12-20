@@ -2,6 +2,7 @@
 
     switchyard-evals worker
     switchyard-evals run SUITE --models a,b,c [--grader exact] [--judge MODEL] [--cap 1.00]
+                                [--batch]
     switchyard-evals report RUN_ID
     switchyard-evals grade SUITE [--grades GRADES.jsonl] [--order balanced] [--target 100]
     switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
@@ -13,7 +14,8 @@
 A suite's recorded answers, such as those Switchyard sampled from production, are run under
 the model name "recorded": graded, never asked for again. Grade some by hand with `grade`,
 have a judge grade them with `run SUITE --models recorded --grader judge --judge MODEL`, and
-`agreement` says how far the judge's scores match yours.
+`agreement` says how far the judge's scores match yours. With --batch the judge's calls go
+through the provider's batch API at half the price; they usually end within the hour.
 
 Or let two judges grade it, each in a run of its own, and grade only the answers they disagree on:
 `grade SUITE --disputed` shows just those, and `panel` says how far the judges agree, settles
@@ -61,6 +63,8 @@ ACTIVITIES = [
     activities.list_items,
     activities.answer_item,
     activities.judge_item,
+    activities.submit_judging,
+    activities.collect_judging,
     activities.finish,
 ]
 
@@ -118,12 +122,15 @@ async def _run(args: argparse.Namespace) -> int:
         judge_model=args.judge or "",
         cap_usd=args.cap,
         concurrency=args.concurrency,
+        batch=args.batch,
     )
     client = await connect()
     handle = await client.start_workflow(
         EvalRun.run, spec, id=f"eval-{spec.run_id}", task_queue=TASK_QUEUE
     )
     print(f"Started run {spec.run_id}: {len(spec.models)} models, cap ${spec.cap_usd:.2f}.")
+    if spec.batch:
+        print("Judging in batches: they usually end within the hour, and can take up to a day.")
     if args.no_wait:
         return 0
     summary = await handle.result()
@@ -280,6 +287,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--judge", help="the model that grades, for --grader judge")
     run.add_argument("--cap", type=float, default=1.0, help="the most to spend, in dollars")
     run.add_argument("--concurrency", type=int, default=4)
+    run.add_argument(
+        "--batch",
+        action="store_true",
+        help="judge through the provider's batch API: half the price, done within hours",
+    )
     run.add_argument("--run-id")
     run.add_argument("--no-wait", action="store_true")
     report = commands.add_parser("report", help="print a finished run's summary")

@@ -45,6 +45,14 @@ common identifiers, not a full PII detector: the eval engine (Phase 3) runs a pr
 admin API, a key's samples can be deleted at once (`DELETE /admin/samples?key_id=`), and
 that deletion is written to the audit log.
 
+Batches (`POST /v1/batches`) keep no text at the gateway either: only each request's
+caller id and prompt hash, and the results are read from the provider when asked for.
+The provider does hold them: Anthropic keeps a batch's prompts and results for up to 29
+days unless it is deleted, and batches are not eligible for zero data retention. The eval
+engine deletes each batch once its judgments are saved; other callers should do the same
+with `DELETE /v1/batches/{id}`, which the gateway allows only after the batch's cost is
+counted. A batch can be read and deleted only with the key that sent it.
+
 ## Supply chain and runtime
 
 - Containers run as a non-root user; the runtime image holds the Python base, the
