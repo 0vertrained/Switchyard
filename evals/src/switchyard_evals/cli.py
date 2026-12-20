@@ -5,6 +5,8 @@
     switchyard-evals report RUN_ID
     switchyard-evals grade SUITE [--grades GRADES.jsonl] [--order balanced] [--target 100]
     switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
+    switchyard-evals panel SUITE [--runs RUN_A,RUN_B] [--grades GRADES.jsonl]
+    switchyard-evals grade SUITE --disputed [--runs RUN_A,RUN_B]
     switchyard-evals baseline RUN_ID
     switchyard-evals gate RUN_ID [--baseline RUN_ID_OR_FILE] [--max-drop 0.05] [--max-cost-rise 0.2]
 
@@ -12,6 +14,10 @@ A suite's recorded answers, such as those Switchyard sampled from production, ar
 the model name "recorded": graded, never asked for again. Grade some by hand with `grade`,
 have a judge grade them with `run SUITE --models recorded --grader judge --judge MODEL`, and
 `agreement` says how far the judge's scores match yours.
+
+Or let two judges grade it, each in a run of its own, and grade only the answers they disagree on:
+`grade SUITE --disputed` shows just those, and `panel` says how far the judges agree, settles
+each answer by them or by you, and scores the suite.
 
 `baseline` keeps a finished run as the one later runs of its suite are measured against, and
 `gate` fails (exit 1) when a run does worse than that baseline, or says it cannot tell (exit 3)
@@ -45,6 +51,8 @@ from .gate import EXIT_CODES, GateError, Limits, baseline_path, compare, read_ro
 from .gate import report as gate_report
 from .graders import GRADERS
 from .grading import ORDERS, serve
+from .panel import disputed_ids, panel
+from .panel import report as panel_report
 from .report import table
 from .shapes import TASK_QUEUE, RunSpec
 from .workflows import EvalRun
@@ -149,8 +157,20 @@ def latest_judge_run(suite: str) -> str | None:
 
 
 def _grade(args: argparse.Namespace) -> int:
-    args.grades = args.grades or str(grades_for(Path(args.suite).stem))
-    server = serve(args.suite, args.grades, args.host, args.port, args.order, args.target)
+    suite = Path(args.suite).stem
+    args.grades = args.grades or str(grades_for(suite))
+    only = None
+    if args.disputed:
+        try:
+            only = disputed_ids(activities.results_root(), suite, args.runs)
+        except ValueError as err:
+            print(f"Cannot find the disputed answers: {err}.", file=sys.stderr)
+            return 1
+        if not only:
+            print("The two judges agree on every answer: nothing to grade.")
+            return 0
+        print(f"{len(only)} answers the two judges disagree on.")
+    server = serve(args.suite, args.grades, args.host, args.port, args.order, args.target, only)
     shown = "localhost" if args.host in ("0.0.0.0", "127.0.0.1") else args.host  # noqa: S104
     print(f"Grading {Path(args.suite).name} at http://{shown}:{args.port}  (Ctrl+C to stop)")
     print(f"Grades are saved to {args.grades} as you give them.", flush=True)
@@ -179,6 +199,20 @@ def _agreement(args: argparse.Namespace) -> int:
     results = activities.run_dir(run_id) / "results.parquet"
     print(f"Run {run_id}, judged by {summary['judge_model'] or 'no judge'}; grades from {grades}.")
     print(agreement_report(agreement(human, judge_scores(results, args.model))))
+    return 0
+
+
+def _panel(args: argparse.Namespace) -> int:
+    grades = Path(args.grades) if args.grades else grades_for(args.suite)
+    try:
+        runs, result = panel(
+            activities.results_root(), args.suite, hand_scores(read_grades(grades)), args.runs
+        )
+    except ValueError as err:
+        print(f"Cannot compare judges: {err}.", file=sys.stderr)
+        return 1
+    print(f"Runs {runs[0][1]} and {runs[1][1]}; your grades from {grades}.")
+    print(panel_report(runs, result))
     return 0
 
 
@@ -262,10 +296,18 @@ def main(argv: list[str] | None = None) -> int:
         help="balanced: one item from each task in turn (default); task: grouped; suite: as filed",
     )
     grade.add_argument("--target", type=int, default=100, help="how many grades to aim for")
+    grade.add_argument(
+        "--disputed", action="store_true", help="only the answers two judges disagree on"
+    )
+    grade.add_argument("--runs", help="with --disputed: two judge runs; by default the newest")
     agree = commands.add_parser("agreement", help="a judge's scores beside your grades")
     agree.add_argument("run", help="a judge-graded run, or a suite for its newest such run")
     agree.add_argument("--grades", help="JSON Lines; by default the suite's own grades")
     agree.add_argument("--model", default="recorded", help="whose answers to compare")
+    two = commands.add_parser("panel", help="two judges, and your grades where they disagree")
+    two.add_argument("suite")
+    two.add_argument("--runs", help="two judge-graded runs; by default the newest of each judge")
+    two.add_argument("--grades", help="JSON Lines; by default the suite's own grades")
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
@@ -287,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
         return _grade(args)
     if args.command == "agreement":
         return _agreement(args)
+    if args.command == "panel":
+        return _panel(args)
     if args.command == "baseline":
         return _baseline(args.run_id)
     if args.command == "gate":

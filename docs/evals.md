@@ -123,6 +123,27 @@ How to grade, which the page shows too:
 About a hundred hand grades make the numbers worth quoting. The same commands work on any suite with an
 `answer` column.
 
+### Two judges, and you only where they disagree
+
+A hundred hand grades take an evening. Two strong judges from different model sizes cut that to the
+answers they disagree on:
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh panel ensemble-YYYYMMDD               # Sonnet 5.5 and Opus 5.5 both grade it
+bash ~/Switchyard/deploy/mac/evals.sh grade ensemble-YYYYMMDD --disputed    # grade only where they disagree
+bash ~/Switchyard/deploy/mac/evals.sh panel ensemble-YYYYMMDD --report      # the result, with your grades
+```
+
+- An answer is disputed when the two scores are two or more points apart, or one judge passes it and the
+  other fails it. `grade --disputed` shows only those, furthest apart first, and counts only their grades.
+- `panel` says how often the judges agree (the same numbers as `agreement`, judge against judge), then
+  settles every answer: by the judges' mean where they agree, by your grade where they do not, or leaves it
+  waiting for you. It scores the suite on the settled answers and says, over the disputes you graded,
+  which judge you sided with.
+- `--judges A,B` picks the two (each within `--cap`, $3 by default); `--runs` on the Python command picks
+  two finished runs. Choose judges unlike the model whose answers they grade where you can: a judge tends
+  to like its own family's answers, so Claude judges grading Claude's fallback answers run a little kind.
+
 ## Regression gates
 
 A change to a route, a prompt or a model should not quietly make answers worse. Keep a good run as the
@@ -187,7 +208,8 @@ commands on their exit codes. CI also runs the smoke suite through the real gate
 
 ## Still to come in this phase
 
-- About a hundred hand grades of Ensemble's answers, and the judge's agreement with them, written up.
+- About a hundred of Ensemble's answers graded by two judges, with the disputed ones graded by hand, and
+  the judges' agreement written up.
 - Provider batch APIs, for suites big enough that half-price batch calls matter.
 - Results in Cloud Storage and BigQuery arrive with the warehouse (Phase 4); for now they stay as Parquet
   in the run's folder.

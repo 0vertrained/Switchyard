@@ -62,10 +62,17 @@ class Grading:
         grades_path: str | Path,
         order: str = "balanced",
         target: int = 100,
+        only: list[str] | None = None,
     ) -> None:
         self.suite = load_suite(suite_path)
-        self.order = ordered(self.suite.items, order)
-        self.ids = {item.id for item in self.suite.items}
+        items = self.suite.items
+        if only is not None:
+            # Only these items, such as the ones two judges disagree on, in the order given.
+            by_id = self.suite.by_id()
+            items = [by_id[i] for i in only if i in by_id]
+            order = "suite"
+        self.order = ordered(items, order)
+        self.ids = {item.id for item in items}
         self.grades_path = Path(grades_path)
         self.target = target
         self._lock = threading.Lock()
@@ -78,8 +85,12 @@ class Grading:
                 {"id": i.id, "task": i.task, "messages": i.messages, "answer": i.answer}
                 for i in self.order
             ],
-            "grades": read_grades(self.grades_path),
+            "grades": self._grades(),
         }
+
+    def _grades(self) -> dict[str, dict[str, Any]]:
+        """Grades of the items shown: with a filter, others in the file are not counted."""
+        return {i: g for i, g in read_grades(self.grades_path).items() if i in self.ids}
 
     def grade(self, body: dict[str, Any]) -> dict[str, Any]:
         item_id = str(body.get("id", ""))
@@ -103,7 +114,7 @@ class Grading:
             self.grades_path.parent.mkdir(parents=True, exist_ok=True)
             with self.grades_path.open("a") as out:
                 out.write(json.dumps(grade) + "\n")
-            tally = counts(read_grades(self.grades_path))
+            tally = counts(self._grades())
         return {**tally, "grade": grade}
 
 
@@ -154,8 +165,9 @@ def serve(
     port: int = 8899,
     order: str = "balanced",
     target: int = 100,
+    only: list[str] | None = None,
 ) -> ThreadingHTTPServer:
-    grading = Grading(suite, grades, order, target)
+    grading = Grading(suite, grades, order, target, only)
     return ThreadingHTTPServer((host, port), handler_for(grading))
 
 

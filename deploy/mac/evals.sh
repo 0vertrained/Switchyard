@@ -14,6 +14,14 @@
 #                                                              a judge grades the same answers (Sonnet 5.5 by default)
 #   bash ~/Switchyard/deploy/mac/evals.sh agreement SUITE        how far the judge's grades match yours
 #
+# Or two judges, and you grade only the answers they disagree on:
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE [--judges A,B] [--cap 3.00]
+#                                                              both judges grade it (Sonnet 5.5 and Opus 5.5
+#                                                              by default, each within the cap), then the result
+#   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE --disputed  grade just the answers they disagree on
+#   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE --report    the result again, with your grades, no new runs
+#
 # Catching a change that makes answers worse:
 #
 #   bash ~/Switchyard/deploy/mac/evals.sh baseline RUN           keep a finished run as its suite's baseline
@@ -40,10 +48,13 @@ CAP=""
 LIMIT="200"
 TARGET="100"
 ORDER="balanced"
+JUDGES="anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5"
+DISPUTED=""
+REPORT_ONLY=""
 
 ACTION="run"
 case "${1:-}" in
-  samples | grade | judge | agreement) ACTION="$1"; shift ;;
+  samples | grade | judge | agreement | panel) ACTION="$1"; shift ;;
   baseline | gate)
     # Both read a finished run's folder; no worker or key needed. Options go to the command.
     ACTION="$1"
@@ -68,7 +79,10 @@ while [ $# -gt 0 ]; do
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
     --target) TARGET="${2:?--target needs a number}"; shift ;;
     --order) ORDER="${2:?--order needs balanced, task or suite}"; shift ;;
-    -h | --help) sed -n '2,29p' "$HERE/evals.sh"; exit 0 ;;
+    --judges) JUDGES="${2:?--judges needs two models}"; shift ;;
+    --disputed) DISPUTED="--disputed" ;;
+    --report) REPORT_ONLY=yes ;;
+    -h | --help) sed -n '2,37p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -176,7 +190,8 @@ case "$ACTION" in
     if command -v open > /dev/null; then (sleep 4; open "$url") > /dev/null 2>&1 & fi
     # A container of its own, gone when you stop it; grades are saved as you give them.
     compose run --rm --no-deps -p "127.0.0.1:$port:8899" evals \
-      switchyard-evals grade "$path" --host 0.0.0.0 --port 8899 --target "$TARGET" --order "$ORDER"
+      switchyard-evals grade "$path" --host 0.0.0.0 --port 8899 --target "$TARGET" --order "$ORDER" \
+      ${DISPUTED:+"$DISPUTED"}
     ;;
 
   judge)
@@ -189,6 +204,32 @@ case "$ACTION" in
       --grader judge --judge "$JUDGE" --cap "${CAP:-3.00}"
     echo
     echo "Compare with your grades:  bash $HERE/evals.sh agreement ${SUITE%.*}"
+    ;;
+
+  panel)
+    path="$(suite_path)"
+    name="$(basename "${SUITE%.*}")"
+    if [ -z "$REPORT_ONLY" ]; then
+      case "$JUDGES" in
+        *,*,*) echo "--judges takes two models." >&2; exit 2 ;;
+        *,*) ;;
+        *) echo "--judges takes two models, such as $JUDGES." >&2; exit 2 ;;
+      esac
+      ensure_key "$JUDGES"
+      start_worker
+      for judge in ${JUDGES//,/ }; do
+        echo "Judging with $judge."
+        compose exec -T evals switchyard-evals run "$path" --models recorded \
+          --grader judge --judge "$judge" --cap "${CAP:-3.00}"
+        echo
+      done
+    else
+      compose build --quiet evals
+    fi
+    compose run --rm --no-deps -T evals switchyard-evals panel "$name"
+    echo
+    echo "Grade what they disagree on:  bash $HERE/evals.sh grade $name --disputed"
+    echo "Then the result again:        bash $HERE/evals.sh panel $name --report"
     ;;
 
   agreement)
