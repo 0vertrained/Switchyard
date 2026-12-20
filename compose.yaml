@@ -65,6 +65,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # A model server of your own (docs/home-gpu.md): its address, kept out of the config, and key.
+      HOME_GPU_URL: ${HOME_GPU_URL:-}
+      HOME_GPU_API_KEY: ${HOME_GPU_API_KEY:-}
     # Bound to this machine only. On a machine in a Tailscale network, set SWITCHYARD_BIND to
     # its Tailscale address so other devices on that network, and nothing else, can reach it.
     ports: ["${SWITCHYARD_BIND:-127.0.0.1}:8080:8080"]

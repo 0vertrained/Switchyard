@@ -343,3 +343,40 @@ async def test_key_cache_limits_database_lookups_for_unknown_keys() -> None:
     for i in range(20):
         await cache.get(f"{i:012x}")
     assert lookups == 2, "the bucket holds two lookups, then refuses without asking the store"
+
+
+def test_a_provider_address_can_come_from_the_environment(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from switchyard_gateway.config import UNSET_URL, ProviderConfig
+    from switchyard_gateway.providers import build_provider
+
+    home = ProviderConfig.model_validate({"kind": "openai", "base_url_env": "HOME_GPU_URL"})
+    monkeypatch.delenv("HOME_GPU_URL", raising=False)
+    assert home.url() == UNSET_URL, "unset: an address that cannot resolve, not a crash"
+    monkeypatch.setenv("HOME_GPU_URL", "http://100.64.0.9:8090/v1/")
+    assert home.url() == "http://100.64.0.9:8090/v1/"
+    assert str(build_provider("home", home)._client.base_url) == "http://100.64.0.9:8090/v1/"  # type: ignore[attr-defined]
+    for both_or_neither in ({"base_url": "http://a/v1", "base_url_env": "X"}, {}):
+        with pytest.raises(ValidationError, match="one of base_url and base_url_env"):
+            ProviderConfig.model_validate({"kind": "openai", **both_or_neither})
+
+
+def test_an_openai_style_provider_caps_answers_that_name_no_limit() -> None:
+    from switchyard_gateway.config import ProviderConfig
+    from switchyard_gateway.providers import build_provider
+
+    capped = ProviderConfig.model_validate(
+        {"kind": "openai", "base_url": "http://a/v1", "max_output_tokens": 32000}
+    )
+    provider = build_provider("a", capped)
+    messages = [{"role": "user", "content": "hi"}]
+    body = provider._request_body({"messages": messages}, "m", stream=False)  # type: ignore[attr-defined]
+    assert body["max_tokens"] == 32000
+    asked = provider._request_body({"messages": messages, "max_tokens": 50}, "m", stream=False)  # type: ignore[attr-defined]
+    assert asked["max_tokens"] == 50, "a request's own limit is kept"
+    newer = provider._request_body(  # type: ignore[attr-defined]
+        {"messages": messages, "max_completion_tokens": 70}, "m", stream=False
+    )
+    assert "max_tokens" not in newer and newer["max_completion_tokens"] == 70
+    plain = ProviderConfig.model_validate({"kind": "openai", "base_url": "http://a/v1"})
+    body = build_provider("a", plain)._request_body({"messages": messages}, "m", stream=False)  # type: ignore[attr-defined]
+    assert "max_tokens" not in body, "no cap unless one is set"

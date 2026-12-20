@@ -25,13 +25,15 @@ providers:
     kind: openai
     base_url: https://openrouter.ai/api/v1
     api_key_env: OPENROUTER_API_KEY
-  # The self-hosted tier (Phase 7): vLLM on a home GPU, reached over Tailscale.
-  vllm:
+  # The self-hosted tier (Phase 7, docs/home-gpu.md): llama.cpp on a home GPU, reached over
+  # Tailscale. Its address is read from the environment, so a private one stays out of the config.
+  home-gpu:
     kind: openai
-    base_url: http://gpu-box.tailnet-name.ts.net:8000/v1
-    api_key_env: VLLM_API_KEY
-    timeouts: {connect: 2, first_token: 10, total: 120}
+    base_url_env: HOME_GPU_URL
+    api_key_env: HOME_GPU_API_KEY
+    timeouts: {connect: 3, first_token: 900, total: 1800}
     max_retries: 0
+    max_output_tokens: 32000
 
 routes:
   # A cheap model first, a stronger one from another provider as the fallback.

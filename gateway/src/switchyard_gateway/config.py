@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     task_label_limit: int = 50
 
 
+# RFC 2606 keeps .invalid from ever resolving.
+UNSET_URL = "http://address-not-set.invalid"
+
+
 class Timeouts(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -73,18 +77,35 @@ class ProviderConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["openai", "anthropic"]
-    base_url: str
+    base_url: str = ""
+    # For a provider on a private network (a machine of your own, over Tailscale), the
+    # environment variable holding its address instead, so the address stays out of the config.
+    base_url_env: str | None = None
     api_key_env: str | None = None
     timeouts: Timeouts = Timeouts()
     max_retries: int = Field(default=1, ge=0, le=5)
     # The longest answer to ask for when a request names no limit. Anthropic's API needs one,
-    # and OpenAI-style clients often send none, expecting the model's own.
+    # and OpenAI-style clients often send none, expecting the model's own; for a model of your
+    # own, it stops an answer that runs on from holding the GPU for half an hour.
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+
+    @model_validator(mode="after")
+    def _has_an_address(self) -> ProviderConfig:
+        if bool(self.base_url) == bool(self.base_url_env):
+            raise ValueError("a provider needs one of base_url and base_url_env")
+        return self
 
     def api_key(self) -> str | None:
         if self.api_key_env is None:
             return None
         return os.environ.get(self.api_key_env)
+
+    def url(self) -> str:
+        """The provider's address. One named by an unset variable is an address that cannot
+        resolve, so calls to it fail at once and fall back, and the gateway still starts."""
+        if self.base_url_env is None:
+            return self.base_url
+        return os.environ.get(self.base_url_env) or UNSET_URL
 
 
 class Target(BaseModel):

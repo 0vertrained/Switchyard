@@ -25,7 +25,7 @@ def build_provider(
 ) -> Provider:
     limits = httpx.Limits(max_connections=200, max_keepalive_connections=50)
     client = httpx.AsyncClient(
-        base_url=config.base_url.rstrip("/"),
+        base_url=config.url().rstrip("/"),
         limits=limits,
         transport=transport,
         timeout=httpx.Timeout(config.timeouts.total, connect=config.timeouts.connect),

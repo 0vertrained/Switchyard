@@ -154,6 +154,8 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [Local stack](docs/local-stack.md): running it, keys, breaking the fake providers, settings
 - [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, running it on a Mac for Ensemble's server, the rehearsal
 - [Eval engine](docs/evals.md): suites graded across models on Temporal, within a spending cap, and the regression gate
+- [Warehouse](docs/warehouse.md): the logs and eval results in DuckDB or BigQuery, modelled with dbt, checked against the ledger
+- [A model on your own GPU](docs/home-gpu.md): llama.cpp on a home PC over Tailscale, priced at its electricity
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
@@ -189,7 +191,7 @@ docs/                 architecture decisions, local stack guide, results
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
 | 5 | Learned router with shadow mode and canary rollout | Planned |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
-| 7 | Self-hosted tier: vLLM on a home GPU over Tailscale | Planned |
+| 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | In progress |
 | 8 | Write-up: cost and quality results | Planned |
 
 ## Development

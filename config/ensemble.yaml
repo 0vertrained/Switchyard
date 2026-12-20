@@ -40,6 +40,17 @@ providers:
     max_retries: 1
     # Ensemble names no answer length, and Anthropic needs one: enough for a whole change set.
     max_output_tokens: 32000
+  # A model server on a PC of your own, reached over Tailscale (Phase 7, docs/home-gpu.md). Its
+  # address and key are in .env (HOME_GPU_URL, HOME_GPU_API_KEY), not here. It answers one
+  # request at a time, so a call can wait for the one before it; no retries, since a retry
+  # would hold the GPU twice, and the breaker leaves it alone while the PC is off or asleep.
+  home-gpu:
+    kind: openai
+    base_url_env: HOME_GPU_URL
+    api_key_env: HOME_GPU_API_KEY
+    timeouts: {connect: 3, first_token: 900, total: 1800}
+    max_retries: 0
+    max_output_tokens: 32000
   # An Ollama on your own machine, as seen from inside the gateway's container.
   ollama-local:
     kind: openai
@@ -65,3 +76,7 @@ pricing:
   "ollama-cloud/kimi-k2.7-code": {input_per_mtok: 0.95, output_per_mtok: 4.00}
   "ollama-cloud/glm-5.4": {input_per_mtok: 1.40, output_per_mtok: 4.40}
   "ollama-cloud/deepseek-v4-pro:0813": {input_per_mtok: 1.32, output_per_mtok: 3.96}
+  # The PC's electricity, not a provider's price: 350 W above idle at $0.30 a kWh, at the speeds
+  # measured on December 20, 2026 with an RTX 3090 (1,120 tokens a second reading a prompt, 35
+  # writing, one request at a time). It errs high where power costs less.
+  "home-gpu/gemma-4-31b": {input_per_mtok: 0.03, output_per_mtok: 0.84}

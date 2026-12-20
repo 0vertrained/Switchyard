@@ -120,6 +120,13 @@ class OpenAICompatProvider:
         payload = dict(body)
         payload["model"] = model
         payload["stream"] = stream
+        limit = self.config.max_output_tokens
+        if (
+            limit
+            and payload.get("max_tokens") is None
+            and payload.get("max_completion_tokens") is None
+        ):
+            payload["max_tokens"] = limit
         if stream:
             options = dict(payload.get("stream_options") or {})
             options["include_usage"] = True

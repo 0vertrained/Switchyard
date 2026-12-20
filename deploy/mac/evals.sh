@@ -30,9 +30,12 @@
 # Comparing models on the same prompts, every answer graded by both judges:
 #
 #   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C [--batch] [--cap 12] [--answer-cap 20]
+#                                                    [--concurrency 2]
 #                                                              each model answers SUITE's prompts once; both
 #                                                              judges grade each model's answers (--cap is
-#                                                              each judge run's; --answer-cap all answers')
+#                                                              each judge run's; --answer-cap all answers';
+#                                                              --concurrency answers asked at once, 1 for a
+#                                                              PC that answers one at a time)
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE-MODEL --disputed  grade one model's disputed answers
 #   bash ~/Switchyard/deploy/mac/evals.sh compare RUN --report    the models side by side, with your grades
 #   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C --run-id RUN
@@ -77,6 +80,7 @@ BATCH=""
 MODELS_GIVEN=""
 ANSWER_CAP="20.00"
 RUN=""
+CONCURRENCY="2"
 
 ACTION="run"
 case "${1:-}" in
@@ -111,6 +115,7 @@ while [ $# -gt 0 ]; do
     --cap) CAP="${2:?--cap needs dollars}"; shift ;;
     --models) MODELS="${2:?--models needs a list}"; MODELS_GIVEN=yes; shift ;;
     --answer-cap) ANSWER_CAP="${2:?--answer-cap needs dollars}"; shift ;;
+    --concurrency) CONCURRENCY="${2:?--concurrency needs a number}"; shift ;;
     --run-id) RUN="${2:?--run-id needs the run id of a comparison}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
@@ -120,7 +125,7 @@ while [ $# -gt 0 ]; do
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
     --batch) BATCH="--batch" ;;
-    -h | --help) sed -n '2,59p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,62p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -314,7 +319,7 @@ case "$ACTION" in
     ensure_key "$MODELS,$JUDGES"
     start_worker
     set -- compare-run "$path" --models "$MODELS" --judges "$JUDGES" --cap "${CAP:-12.00}" \
-      --answer-cap "$ANSWER_CAP"
+      --answer-cap "$ANSWER_CAP" --concurrency "$CONCURRENCY"
     if [ -n "$BATCH" ]; then set -- "$@" --batch; fi
     if [ -n "$RUN" ]; then set -- "$@" --run-id "$RUN"; fi
     # The runs go on in Temporal if this stops (a closed terminal, a sleeping Mac); --run-id
