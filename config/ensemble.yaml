@@ -65,6 +65,18 @@ routes:
     targets:
       - {provider: ollama-cloud, model: "gemma4:31b"}
       - {provider: anthropic, model: claude-haiku-5-5}
+    # Asked on every request what it would pick, and recorded beside what the route did: it
+    # changes nothing (docs/router.md). warehouse.sh's shadow_picks table shows what it would
+    # have cost, and the eval comparisons whether its picks answer better.
+    shadow: hard-roles
+
+policies:
+  # A first policy, to try the machinery on: the roles whose prompts are longest and whose
+  # mistakes cost most go to a stronger coding model, the rest stay on the route's own.
+  hard-roles:
+    rules:
+      - when: {task: ["ensemble.security.*", "ensemble.tech_lead.defect_report"]}
+        target: {provider: ollama-cloud, model: kimi-k2.7-code}
 
 pricing:
   "ollama-cloud/gemma4:31b": {input_per_mtok: 0.14, output_per_mtok: 0.40}

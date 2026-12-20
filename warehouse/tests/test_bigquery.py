@@ -147,4 +147,4 @@ def test_every_model_compiles_for_bigquery(tmp_path, monkeypatch):
     task_daily = (compiled / "task_daily.sql").read_text()
     assert "approx_quantiles(" in task_daily and "[safe_offset(50)]" in task_daily
     assert "`example-project`.`switchyard_marts`.`fct_requests`" in task_daily
-    assert len(list(compiled.glob("*.sql"))) == 9
+    assert len(list(compiled.glob("*.sql"))) == 11

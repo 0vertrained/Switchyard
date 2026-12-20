@@ -250,6 +250,45 @@ def admin_router(gateway: Gateway) -> APIRouter:
         files = await gateway.request_log.flush()
         return {"ledger_records_written": written, "request_log_files": len(files)}
 
+    def _canary(route: str) -> dict[str, Any]:
+        for entry in gateway.canaries.status():
+            if entry["route"] == route:
+                return entry
+        raise HTTPException(404, f"route {route!r} has no canary")
+
+    @router.get("/canaries")
+    async def canaries(actor: Actor) -> dict[str, Any]:
+        """Each canary: its policy and share, whether it runs, and how each arm has done lately."""
+        return {"data": gateway.canaries.status()}
+
+    @router.post("/canaries/{route}/pause")
+    async def pause_canary(route: str, actor: Actor) -> dict[str, Any]:
+        """Send all of the route's traffic by its own targets again. This takes effect even when
+        the audit log cannot be written, since stopping a canary must never wait on it."""
+        _canary(route)
+        gateway.canaries.pause(route, f"paused by {actor}")
+        gateway.metrics.canary_active.labels(route).set(0)
+        audited = True
+        try:
+            await gateway.store.append_audit(actor, "canary.pause", route, {})
+        except StoreUnavailable:
+            audited = False
+        return {**_canary(route), "audited": audited}
+
+    @router.post("/canaries/{route}/resume")
+    async def resume_canary(route: str, actor: Actor) -> dict[str, Any]:
+        """Run the canary again, judged afresh. Written to the audit log first."""
+        before = _canary(route)
+        try:
+            await gateway.store.append_audit(
+                actor, "canary.resume", route, {"reason": before["reason"]}
+            )
+        except StoreUnavailable as exc:
+            raise _unavailable(exc) from None
+        gateway.canaries.resume(route)
+        gateway.metrics.canary_active.labels(route).set(1)
+        return _canary(route)
+
     @router.get("/audit")
     async def audit(
         actor: Actor, limit: Annotated[int, Query(ge=1, le=1000)] = 100

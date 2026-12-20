@@ -70,6 +70,12 @@ REQUESTS = Table(
         ("error_type", STRING),
         ("replica_id", STRING),
         ("batch_id", STRING),
+        ("arm", STRING),
+        ("policy", STRING),
+        ("planned", STRING),
+        ("shadow_policy", STRING),
+        ("shadow_target", STRING),
+        ("shadow_cost_usd", FLOAT),
         *LOAD_COLUMNS,
     ),
 )

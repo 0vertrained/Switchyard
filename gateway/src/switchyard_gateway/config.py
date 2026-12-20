@@ -12,10 +12,10 @@ import hashlib
 import os
 import socket
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -119,10 +119,78 @@ class Target(BaseModel):
         return f"{self.provider}/{self.model}"
 
 
+class Condition(BaseModel):
+    """What a request must be for a policy rule to pick its target. Every condition given must
+    hold; one left out holds for any request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Patterns for the request's task tag (X-Switchyard-Task), such as "ensemble.reviewer.*".
+    task: list[str] | None = None
+    # The prompt's size, estimated from its characters before anything is sent.
+    min_input_tokens: int | None = Field(default=None, ge=0)
+    max_input_tokens: int | None = Field(default=None, ge=0)
+    stream: bool | None = None
+    tools: bool | None = None
+
+    @field_validator("task", mode="before")
+    @classmethod
+    def _one_pattern_or_many(cls, value: Any) -> Any:
+        return [value] if isinstance(value, str) else value
+
+
+class PolicyRule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    when: Condition = Condition()
+    target: Target
+
+
+class PolicyConfig(BaseModel):
+    """A routing policy: rules tried in order, the first that matches picking the model to try
+    first. A route's own targets stay behind it as the fallback."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rules: list[PolicyRule] = Field(default_factory=list)
+    # Where no rule matches: this target, or with none, the route's own first target.
+    default: Target | None = None
+
+    def targets(self) -> list[Target]:
+        picked = [rule.target for rule in self.rules]
+        return picked + ([self.default] if self.default else [])
+
+
+class CanaryGuard(BaseModel):
+    """When a canary is switched off: once both arms have min_requests in their windows, and the
+    canary's is worse than the rest of the route's by more than these."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min_requests: int = Field(default=20, ge=1)
+    window: int = Field(default=200, ge=10)  # the latest requests kept per arm
+    max_error_rate_rise: float = Field(default=0.05, ge=0, le=1)
+    max_latency_ratio: float = Field(default=1.5, gt=0)  # median latency, canary over the rest
+    max_cost_ratio: float = Field(default=1.25, gt=0)  # mean cost of a request, the same
+
+
+class CanaryConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    policy: str
+    # The share of the route's traffic the policy routes. Drawn per session where the caller
+    # names one, so an agent's run stays on one arm, and per request otherwise.
+    share: float = Field(gt=0, le=1)
+    guard: CanaryGuard = CanaryGuard()
+
+
 class RouteConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     targets: list[Target] = Field(min_length=1)
+    # A policy asked on every request which model it would pick, and recorded, never followed.
+    shadow: str | None = None
+    canary: CanaryConfig | None = None
 
 
 class Price(BaseModel):
@@ -146,6 +214,7 @@ class GatewayConfig(BaseModel):
 
     providers: dict[str, ProviderConfig]
     routes: dict[str, RouteConfig] = {}
+    policies: dict[str, PolicyConfig] = {}
     pricing: dict[str, Price] = {}
     breaker: BreakerConfig = BreakerConfig()
 
@@ -164,6 +233,19 @@ class GatewayConfig(BaseModel):
                         f"route {route_name!r} target {target.ref!r} has no price. Every "
                         "model needs one, even 0, or daily budgets could not be enforced"
                     )
+            named = [route.shadow] if route.shadow else []
+            named += [route.canary.policy] if route.canary else []
+            for policy in named:
+                if policy not in self.policies:
+                    raise ValueError(f"route {route_name!r} names unknown policy {policy!r}")
+        for policy_name, policy in self.policies.items():
+            for target in policy.targets():
+                if target.provider not in self.providers:
+                    raise ValueError(
+                        f"policy {policy_name!r} names unknown provider {target.provider!r}"
+                    )
+                if target.ref not in self.pricing:
+                    raise ValueError(f"policy {policy_name!r} target {target.ref!r} has no price")
         return self
 
     @property

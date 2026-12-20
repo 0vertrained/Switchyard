@@ -24,7 +24,7 @@ import random
 import re
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, TypeVar
@@ -44,6 +44,7 @@ from .keycache import KeyCache
 from .ledger import Ledger
 from .limits import BudgetTracker, RateLimiter, seconds_until_utc_midnight
 from .models import ChatRequest, error_body, stream_wants_usage
+from .policy import CANARY, Canaries, Features, choose, with_first
 from .pricing import PriceBook
 from .providers import Provider, ProviderError, UpstreamStream
 from .records import KeyRecord, RequestRecord, Sample, Usage, utcnow
@@ -106,6 +107,13 @@ class Call:
     fallbacks: int = 0
     last_target: Target | None = None
     attempt_started: float | None = None
+    # Phase 5: the route's canary arm and the policy that routed it, the target planned first,
+    # and the shadow policy's pick.
+    arm: str = ""
+    policy: str = ""
+    planned: str = ""
+    shadow_policy: str = ""
+    shadow_target: Target | None = None
 
 
 @dataclass
@@ -236,6 +244,10 @@ class Gateway:
             settings.response_cache_entries, settings.response_cache_ttl_seconds
         )
         self.task_labels = TaskLabels(settings.task_label_limit)
+        self.canaries = Canaries(config)
+        for route in self.canaries.routes():
+            metrics.canary_active.labels(route).set(1)
+        self._background: set[asyncio.Task[Any]] = set()
         from .batches import Batches  # here, not at the top: batches imports this module
 
         self.batches = Batches(self)
@@ -531,6 +543,8 @@ class Gateway:
             ),
         )
 
+        resolution = self._route_by_policy(call, resolution, body)
+
         fingerprint = None
         if not call.stream and not key.sensitive and is_cacheable(body):
             fingerprint = request_fingerprint(body)
@@ -541,6 +555,45 @@ class Gateway:
         if call.stream:
             return await self._stream(call, resolution)
         return await self._complete(call, resolution, fingerprint)
+
+    def _route_by_policy(
+        self, call: Call, resolution: Resolution, body: dict[str, Any]
+    ) -> Resolution:
+        """Ask the route's shadow policy what it would pick, and put the request on the
+        canary's arm or the rest; on the canary's, its policy's pick goes first."""
+        route = self.config.routes.get(resolution.route)
+        if route is None or not (route.shadow or route.canary):
+            call.planned = resolution.targets[0].ref
+            return resolution
+        features = Features(
+            task=call.task,
+            input_tokens=estimate_tokens(_content_chars(body["messages"])),
+            stream=call.stream,
+            tools=bool(body.get("tools")),
+        )
+        if route.shadow:
+            call.shadow_policy = route.shadow
+            pick = choose(self.config.policies[route.shadow], features)
+            call.shadow_target = pick or resolution.targets[0]
+        call.arm = self.canaries.arm(resolution.route, call.session or call.request_id)
+        if call.arm == CANARY:
+            call.policy = self.canaries.policy(resolution.route)
+            pick = choose(self.config.policies[call.policy], features)
+            if pick is not None:
+                resolution = Resolution(resolution.route, with_first(resolution.targets, pick))
+        call.planned = resolution.targets[0].ref
+        return resolution
+
+    def _in_background(self, work: Coroutine[Any, Any, Any], what: str) -> None:
+        task = asyncio.get_running_loop().create_task(work)
+        self._background.add(task)
+
+        def done(finished: asyncio.Task[Any]) -> None:
+            self._background.discard(finished)
+            if not finished.cancelled() and finished.exception() is not None:
+                log.warning("%s failed: %s", what, finished.exception())
+
+        task.add_done_callback(done)
 
     async def _try_targets(
         self,
@@ -805,6 +858,8 @@ class Gateway:
             "X-Switchyard-Cache": cache,
             "X-Switchyard-Policy-Version": self.policy_version,
         }
+        if call.arm:
+            headers["X-Switchyard-Arm"] = call.arm
         if cost is not None:
             headers["X-Switchyard-Cost-Usd"] = f"{cost:.8f}"
         return headers
@@ -864,8 +919,31 @@ class Gateway:
             error_type=error_type,
             replica_id=self.settings.replica_id,
             session=call.session,
+            arm=call.arm,
+            policy=call.policy,
+            planned=call.planned,
         )
+        shadow = call.shadow_target
+        if shadow is not None:
+            record.shadow_policy = call.shadow_policy
+            record.shadow_target = shadow.ref
+            # What the shadow's pick would have cost for the same tokens: an estimate, since
+            # another model's answer would not be the same length.
+            record.shadow_cost_usd = (
+                0.0 if cache_hit else self.prices.cost(shadow.provider, shadow.model, usage)
+            )
         self.account(record, latency=latency, ttft=ttft, overhead=overhead)
+        if call.arm and not cache_hit:
+            seen = self.canaries.observe(
+                call.route, call.arm, failed=status >= 500, latency=latency, cost=cost
+            )
+            if seen is not None:
+                self.metrics.canary_switched_off.labels(call.route).inc()
+                self.metrics.canary_active.labels(call.route).set(0)
+                self._in_background(
+                    self.store.append_audit("gateway", "canary.switch_off", call.route, seen),
+                    "recording a canary switched off",
+                )
 
     def account(
         self,
@@ -884,6 +962,11 @@ class Gateway:
         m = self.metrics
         outcome, provider, model = record.outcome, record.provider, record.model
         m.requests.labels(record.route, provider, model, outcome).inc()
+        if record.shadow_policy:
+            agrees = "yes" if record.shadow_target == record.planned else "no"
+            m.shadow_picks.labels(record.route, record.shadow_policy, agrees).inc()
+        if record.arm:
+            m.canary_requests.labels(record.route, record.arm, outcome).inc()
         task = self.task_labels(record.task)
         m.task_requests.labels(task, outcome).inc()
         if latency is not None:

@@ -8,17 +8,27 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phases 1 and 2 of 8 are done.** The gateway runs, fails over, enforces limits
-and budgets, and keeps a ledger that matches provider usage exactly under a failure drill.
-[Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, now sends its
-model calls through it, each one tagged with the agent role and run it is for.
-The eval engine (Phase 3) is under way: suites graded across models on Temporal, through
-the gateway and within a spending cap, a judge model checked against hand grades of
-Ensemble's real answers, and a regression gate that fails a run that does worse than its
-baseline. The warehouse (Phase 4) is under way: the request logs, eval results and hand grades
-loaded and modelled with dbt, on DuckDB on one machine or BigQuery for a shared deployment, and checked
-against the ledger. The learned router, Kubernetes and the self-hosted tier come after (see
-[Roadmap](#roadmap)).
+**Status: Phases 1 and 2 of 8 are done, and 3, 4, 5 and 7 are under way.** The gateway runs,
+fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
+a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
+its model calls through it, each one tagged with the agent role and run it is for.
+- **Phase 3, the eval engine,** is built:
+  - suites sampled from Ensemble's real traffic, graded across models on Temporal within a spending cap
+  - two judges, with hand grades only where they disagree
+  - batch judging at half the price
+  - comparisons of models on the same prompts
+  - a regression gate
+
+  The write-up of its results is still to come.
+- **Phase 4, the warehouse,** loads the request logs, eval results and hand grades, models them with
+  dbt and checks them against the ledger. It runs on DuckDB; BigQuery is written but waits on a
+  project.
+- **Phase 5, the router,** runs policies in shadow and as guarded canaries. The learned policy is
+  next.
+- **Phase 7, a model on a home GPU,** was built and tried on one RTX 3090. It works, but on one card
+  it is slower than the cloud and no cheaper a token, so it is not kept running.
+
+See the [Roadmap](#roadmap).
 
 ## What it does
 
@@ -156,6 +166,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [Eval engine](docs/evals.md): suites graded across models on Temporal, within a spending cap, and the regression gate
 - [Warehouse](docs/warehouse.md): the logs and eval results in DuckDB or BigQuery, modelled with dbt, checked against the ledger
 - [A model on your own GPU](docs/home-gpu.md): llama.cpp on a home PC over Tailscale, priced at its electricity
+- [Routing policies](docs/router.md): rules run in shadow and as canaries, with a guard that switches a worse canary off
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
@@ -187,11 +198,11 @@ docs/                 architecture decisions, local stack guide, results
 |---|---|---|
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
-| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | In progress |
+| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Built; write-up to come |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
-| 5 | Learned router with shadow mode and canary rollout | Planned |
+| 5 | Learned router with shadow mode and canary rollout | In progress: shadow and canaries built (ADR 0011) |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
-| 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | In progress |
+| 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Built and tried; not kept running |
 | 8 | Write-up: cost and quality results | Planned |
 
 ## Development

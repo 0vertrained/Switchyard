@@ -49,6 +49,12 @@ SCHEMA = pa.schema(
         ("error_type", pa.string()),
         ("replica_id", pa.string()),
         ("batch_id", pa.string()),
+        ("arm", pa.string()),
+        ("policy", pa.string()),
+        ("planned", pa.string()),
+        ("shadow_policy", pa.string()),
+        ("shadow_target", pa.string()),
+        ("shadow_cost_usd", pa.float64()),
     ]
 )
 

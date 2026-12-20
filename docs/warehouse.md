@@ -50,6 +50,8 @@ The marts:
 | `request_grades` | grade of a sampled request | Each judge's latest score of a request's recorded answer, and your latest hand grade. A comparison's replays, other models' answers to the same prompts, are left out. |
 | `graded_requests` | sampled request | A settled grade beside the request's cost, latency, task and model. |
 | `quality_by_task_model` | task, model | Mean score, pass rate and cost per answer over graded traffic: the table a router reads. |
+| `shadow_picks` | day, route, policy, plan, pick | What a route's shadow policy picked against what the route planned, how many requests, and what each would cost (docs/router.md). |
+| `canary_arms` | day, route, arm | Each canary arm's failures, fallbacks, p50/p95 latency and cost a request, beside the rest of its route. |
 
 A grade is settled the way `evals.sh panel` settles it. Where two judges agree (less than two points
 apart and on the same side of the pass line), it is their mean. Where they disagree, it is your hand

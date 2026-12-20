@@ -40,6 +40,21 @@ LOG_SCHEMA = pa.schema(
         ("error_type", pa.string()),
         ("replica_id", pa.string()),
         ("batch_id", pa.string()),
+        ("arm", pa.string()),
+        ("policy", pa.string()),
+        ("planned", pa.string()),
+        ("shadow_policy", pa.string()),
+        ("shadow_target", pa.string()),
+        ("shadow_cost_usd", pa.float64()),
+    ]
+)
+# The schema before Phase 5, for files written by an older gateway.
+OLD_LOG_SCHEMA = pa.schema(
+    [
+        field
+        for field in LOG_SCHEMA
+        if field.name
+        not in {"arm", "policy", "planned", "shadow_policy", "shadow_target", "shadow_cost_usd"}
     ]
 )
 
@@ -101,6 +116,12 @@ def request(n: int, **overrides: object) -> dict:
         "error_type": None,
         "replica_id": "gateway-1",
         "batch_id": "",
+        "arm": "",
+        "policy": "",
+        "planned": "anthropic/claude-sonnet-5-5",
+        "shadow_policy": "",
+        "shadow_target": "",
+        "shadow_cost_usd": None,
     }
     row.update(overrides)
     return row

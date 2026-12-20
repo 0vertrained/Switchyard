@@ -40,6 +40,14 @@ select
     replica_id,
     coalesce(batch_id, '') as batch_id,
     coalesce(batch_id, '') <> '' as batched,
+    -- Phase 5: the canary arm and the policy that routed the request, the target planned first,
+    -- and the shadow policy's pick with what it would have cost. Empty in older logs.
+    coalesce(arm, '') as arm,
+    coalesce(policy, '') as policy,
+    coalesce(planned, '') as planned,
+    coalesce(shadow_policy, '') as shadow_policy,
+    coalesce(shadow_target, '') as shadow_target,
+    shadow_cost_usd,
     -- What a provider charged for, as the gateway's own usage summary counts it: every
     -- request a provider answered, streams cut short included, but not cache hits or errors.
     outcome <> 'error' and not cache_hit as billed,

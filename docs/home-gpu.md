@@ -111,9 +111,14 @@ those rates a token written on the PC costs about twice what Ollama Cloud charge
 What the PC adds is capacity no plan caps, answers that never leave your network, and a provider that
 an outage elsewhere does not take down, more than a lower price per token.
 
-## Still to come in this phase
+## Where it stands
 
-- The comparison's result, and whether the PC goes into Ensemble's route, ahead of the cloud or behind it.
-- Starting the server when the PC starts, rather than in a window.
-- Measuring the speedups: llama.cpp's multi-token prediction for Gemma 4, and two requests at a time.
-- A second model (Qwen3.8 27B), and a large mixture-of-experts model if the PC has the memory for it.
+On December 20, 2026 it was tried as above, then switched off. It works, and it reads prompts fast,
+but on one 3090 it writes one answer at a time at about 35 tokens a second, which is slower than the
+cloud, and at the electricity rate above it costs no less a token. Hosted providers serve the same
+model for $0.10 to $0.34 per million tokens written, and a PC kept on for it also draws power while
+idle. A comparison of its answers on Ensemble's prompts was stopped after 9 of 142.
+
+The gateway keeps the provider: `home-gpu` is in no route, and with the server off its calls fail at
+once. It is worth trying again for work that can wait for the PC, such as a batch of evals overnight,
+or with a card that serves several requests at once.

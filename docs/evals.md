@@ -2,7 +2,7 @@
 
 The gateway knows what each model costs. The eval engine measures what each one is worth: it sends a
 suite of inputs to several models, grades the answers, and writes the results as Parquet, so the
-router (Phase 6) can learn which model each kind of request needs.
+router (Phase 5) can learn which model each kind of request needs.
 
 ## What a run does
 
@@ -282,7 +282,5 @@ commands on their exit codes. CI also runs the smoke suite through the real gate
 
 ## Still to come in this phase
 
-- About a hundred of Ensemble's answers graded by two judges, with the disputed ones graded by hand, and
-  the judges' agreement written up.
-- Results also load into the warehouse (Phase 4, [docs/warehouse.md](warehouse.md)), without the answers,
-  references or judges' reasons, which stay in the run's folder.
+- The write-up: how far the two judges agreed with each other and with hand grades on Ensemble's
+  answers, and how the models compared on the same prompts.

@@ -31,3 +31,16 @@ models:
         data_tests: [unique, not_null]
   - name: quality_by_task_model
     description: Mean score, pass rate and cost per task and model, over graded requests.
+  - name: shadow_picks
+    description: Per day, what each shadow policy picked against what its route planned, and the cost of each.
+    columns:
+      - name: requests
+        data_tests: [not_null]
+  - name: canary_arms
+    description: Per day, each canary arm's failures, fallbacks, latency and cost, beside the rest of its route.
+    columns:
+      - name: arm
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['canary', 'static']

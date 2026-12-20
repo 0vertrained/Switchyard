@@ -26,7 +26,7 @@ done; a run with no cap can spend far more than meant.
 ## Consequences
 
 - A local run needs a Temporal server. Compose starts the dev server with SQLite, which is enough for one
-  machine; a shared deployment would use Temporal with Postgres (Phase 5, on Kubernetes).
+  machine; a shared deployment would use Temporal with Postgres (Phase 6, on Kubernetes).
 - The cap can be overshot by what is in flight, at most the concurrency times one call's cost.
 - Provider batch APIs, which halve cost but answer within hours, do not fit a call-per-activity run as is.
   They came as a second kind of activity that sends a run's judgments as batches, with the workflow

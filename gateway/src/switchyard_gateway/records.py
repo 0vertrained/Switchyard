@@ -91,6 +91,15 @@ class RequestRecord:
     replica_id: str = ""
     # The gateway batch this request was sent in, or "" for a request answered on its own.
     batch_id: str = ""
+    # Phase 5. arm: "canary" or "static" on a route with a canary, else "". policy: the policy
+    # that routed a canary request. planned: the target tried first, before any fallback.
+    arm: str = ""
+    policy: str = ""
+    planned: str = ""
+    # The route's shadow policy, its pick, and what the pick would have cost for the same tokens.
+    shadow_policy: str = ""
+    shadow_target: str = ""
+    shadow_cost_usd: float | None = None
 
     @property
     def day(self) -> date:

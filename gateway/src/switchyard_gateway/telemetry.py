@@ -86,6 +86,30 @@ class Metrics:
             ["provider"],
             registry=r,
         )
+        self.shadow_picks = Counter(
+            "switchyard_shadow_picks_total",
+            "Requests a route's shadow policy was asked about, by whether its pick was the plan.",
+            ["route", "policy", "agrees"],
+            registry=r,
+        )
+        self.canary_requests = Counter(
+            "switchyard_canary_requests_total",
+            "Requests on a route with a canary, by arm and how they ended.",
+            ["route", "arm", "outcome"],
+            registry=r,
+        )
+        self.canary_active = Gauge(
+            "switchyard_canary_active",
+            "1 while a route's canary runs, 0 once its guard or an admin has switched it off.",
+            ["route"],
+            registry=r,
+        )
+        self.canary_switched_off = Counter(
+            "switchyard_canary_switched_off_total",
+            "Times a route's canary guard switched it off.",
+            ["route"],
+            registry=r,
+        )
         self.cache_hits = Counter(
             "switchyard_cache_hits_total", "Responses served from the cache.", registry=r
         )
