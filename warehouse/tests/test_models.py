@@ -83,6 +83,17 @@ def built(tmp_path_factory):
             ("req-002", 4, "2026-12-20T10:02:00+00:00"),
         ],
     )
+    # A comparison's replay of the same prompts, answered by another model and judged later:
+    # its grades are that model's, and must not settle (or unsettle) the requests above.
+    kimi = [
+        {**row, "suite": "ensemble-1-kimi", "answered_by": "ollama-cloud/kimi-k2.7-code"}
+        for row in judged({"req-001": 1, "req-002": 1, "req-003": 1, "req-004": 1})
+    ]
+    later = LOADED_AT.timestamp() + 3600
+    for run_id, judge in (("ensemble-1-kimi-x-judge1", SONNET), ("ensemble-1-kimi-x-judge2", OPUS)):
+        folder = write_run(evals, run_id, judge, kimi)
+        os.utime(folder / "summary.json", (later, later))
+    write_grades(evals, "ensemble-1-kimi", [("req-003", 1, "2026-12-20T11:00:00+00:00")])
 
     w = DuckDBWarehouse(db)
     load_all(w, logs, evals, LOADED_AT)
@@ -164,6 +175,13 @@ def test_grades_are_settled_as_the_panel_settles_them(built):
     ]
 
 
+def test_a_replays_grades_are_not_the_requests(built):
+    assert rows(
+        built,
+        "SELECT count(*), count(DISTINCT suite) FROM switchyard_marts.request_grades",
+    ) == [(10, 1)], "8 judgments and 2 hand grades, all from ensemble-1"
+
+
 def test_quality_by_task_and_model_matches_the_panel_score(built):
     # The panel over the same answers: settled 5, 4.5 by the judges and 4 by hand.
     assert rows(
@@ -182,7 +200,7 @@ def test_eval_scores_leave_out_unjudged_answers(built):
     assert rows(
         built,
         "SELECT run_id, judge_model, batch FROM switchyard_marts.eval_model_scores "
-        "WHERE model = 'recorded' ORDER BY run_id",
+        "WHERE model = 'recorded' AND suite = 'ensemble-1' ORDER BY run_id",
     ) == [("ensemble-1-o", OPUS, True), ("ensemble-1-s", SONNET, False)]
 
 

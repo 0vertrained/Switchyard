@@ -5,7 +5,9 @@
     python - key          make Ensemble's key if it has none, and print it, once
     python - key --new    revoke Ensemble's key and make another
     python - status       Ensemble's key, and the calls made with it since yesterday (UTC)
-    python - evals-key M  revoke the eval engine's key and make another, for models M (a,b,c)
+    python - evals-key M [--new]  let the eval engine's key call models M (a,b,c); with --new, or
+                          when it has none, revoke it and make another, with the old one's budget
+    python - evals-budget [D]  the eval engine's daily budget, set to D dollars when given
     python - samples [N]  the newest N (default 200) samples of Ensemble's calls, as a suite:
                           one JSON line each, with the answer Ensemble got as "answer"
 
@@ -198,23 +200,66 @@ def status() -> list[str]:
     return lines
 
 
-def evals_key(models: list[str]) -> str:
-    """The eval engine's key: only the models it compares, at most $5 a day, and no samples,
-    since eval traffic is the suite's own text."""
+EVALS_BUDGET = 5.0
+
+
+def evals_key(models: list[str], new: bool = False) -> str:
+    """The eval engine's key: only the models it compares, at most $5 a day unless raised, and
+    no samples, since eval traffic is the suite's own text. More models are let in on the same
+    key, which keeps its budget and what it spent today: a key made again would start the day
+    at nothing spent. A new key (--new, for a .env that lost its key) keeps the old budget."""
     status, listing, _ = call("GET", "/admin/keys")
     if status != 200:
         return f"fail HTTP {status}: {said(listing)}"
-    for old in listing["data"]:
-        if old["name"] == "evals" and old["revoked_at"] is None:
-            call("POST", f"/admin/keys/{old['key_id']}/revoke")
+    live = [k for k in listing["data"] if k["name"] == "evals" and k["revoked_at"] is None]
+    if live and not new:
+        key_id = live[0]["key_id"]
+        status, got, _ = call("PATCH", f"/admin/keys/{key_id}", {"allowed_models": models})
+        if status != 200:
+            return f"fail HTTP {status}: {said(got)}"
+        return f"models {','.join(got['key']['allowed_models'])}"
+    budget = EVALS_BUDGET
+    for old in live:
+        budget = old.get("daily_budget_usd") or budget
+        call("POST", f"/admin/keys/{old['key_id']}/revoke")
     status, made, _ = call(
         "POST",
         "/admin/keys",
-        {"name": "evals", "team": "evals", "allowed_models": models, "daily_budget_usd": 5},
+        {"name": "evals", "team": "evals", "allowed_models": models, "daily_budget_usd": budget},
     )
     if status != 201:
         return f"fail HTTP {status}: {said(made)}"
     return f"key {made['api_key']}"
+
+
+def evals_budget(dollars: float | None) -> str:
+    """The eval engine's daily budget, and what it spent today (UTC); set first when given."""
+    status, listing, _ = call("GET", "/admin/keys")
+    if status != 200:
+        return f"fail HTTP {status}: {said(listing)}"
+    live = [k for k in listing["data"] if k["name"] == "evals" and k["revoked_at"] is None]
+    if not live:
+        return "fail the eval engine has no key yet: run any evals.sh command that runs a suite"
+    key_id, was = live[0]["key_id"], live[0].get("daily_budget_usd")
+    if dollars is not None:
+        if not 0 < dollars <= 200:
+            return "fail a daily budget is more than $0 and at most $200"
+        status, got, _ = call("PATCH", f"/admin/keys/{key_id}", {"daily_budget_usd": dollars})
+        if status != 200:
+            return f"fail HTTP {status}: {said(got)}"
+
+    def dollars_of(value: float | None) -> str:
+        return "no limit" if value is None else f"${value:.2f} a day"
+
+    status, summary, _ = call("GET", f"/admin/ledger/summary?key_id={key_id}")
+    spent = (
+        f"; ${summary['totals']['cost_usd']:.2f} spent today (UTC)"
+        if status == 200
+        else f"; today's spend unknown (HTTP {status})"
+    )
+    if dollars is None:
+        return f"budget {dollars_of(was)}{spent}"
+    return f"budget {dollars_of(dollars)} (was {dollars_of(was)}){spent}"
 
 
 def as_text(content: object) -> str:
@@ -281,6 +326,13 @@ if __name__ == "__main__":
     elif action == "samples":
         print("\n".join(samples(int(sys.argv[2]) if len(sys.argv) > 2 else 200)))
     elif action == "evals-key":
-        print(evals_key([m for m in (sys.argv[2] if len(sys.argv) > 2 else "").split(",") if m]))
+        models = [m for m in (sys.argv[2] if len(sys.argv) > 2 else "").split(",") if m]
+        print(evals_key(models, new="--new" in sys.argv[3:]))
+    elif action == "evals-budget":
+        try:
+            dollars = float(sys.argv[2]) if len(sys.argv) > 2 else None
+        except ValueError:
+            dollars = -1.0
+        print(evals_budget(dollars))
     else:
         print(f"fail unknown action {action!r}")

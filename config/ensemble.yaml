@@ -18,6 +18,12 @@
 # which this config has no field for, so the ledger errs a little high there. Claude Haiku 5.5 costs
 # more for a prompt over 100,000 tokens ($0.50 in, $2.50 out); Ensemble's prompts are far shorter.
 # Check the pages when a rate looks wrong, and rebuild (docker compose up -d --build) after a change.
+#
+# The other Ollama Cloud models below, priced so the eval engine can compare them with gemma4:31b
+# (evals.sh compare), were added on December 20, 2026. The pricing page names some without their
+# tag (deepseek-v4-pro, not deepseek-v4-pro:0813). DeepSeek V4 Pro costs half as much off-peak,
+# outside 12:00 to 18:00 UTC on weekdays and all weekend ($0.66 in, $1.98 out); the ledger charges
+# the peak rate, so it errs high off-peak.
 
 providers:
   ollama-cloud:
@@ -56,3 +62,6 @@ pricing:
   # Priced so the eval engine can call them by name (anthropic/<model>), for comparisons.
   "anthropic/claude-haiku-4-5": {input_per_mtok: 1.00, output_per_mtok: 5.00}
   "anthropic/claude-opus-5-5": {input_per_mtok: 4.00, output_per_mtok: 20.00}
+  "ollama-cloud/kimi-k2.7-code": {input_per_mtok: 0.95, output_per_mtok: 4.00}
+  "ollama-cloud/glm-5.4": {input_per_mtok: 1.40, output_per_mtok: 4.40}
+  "ollama-cloud/deepseek-v4-pro:0813": {input_per_mtok: 1.32, output_per_mtok: 3.96}

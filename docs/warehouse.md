@@ -47,7 +47,7 @@ The marts:
 | `provider_health` | day, provider, model | Error rate, timeouts, answers that came after a fallback, p50/p95 latency and time to first token. |
 | `sessions` | session | How long each session (an Ensemble run) took, what it cost and how many tasks and models it used. |
 | `eval_model_scores` | eval run, model | Each model's score, pass rate and cost in each run, as the run's own summary computes them. |
-| `request_grades` | grade of a sampled request | Each judge's latest score of a request's recorded answer, and your latest hand grade. |
+| `request_grades` | grade of a sampled request | Each judge's latest score of a request's recorded answer, and your latest hand grade. A comparison's replays, other models' answers to the same prompts, are left out. |
 | `graded_requests` | sampled request | A settled grade beside the request's cost, latency, task and model. |
 | `quality_by_task_model` | task, model | Mean score, pass rate and cost per answer over graded traffic: the table a router reads. |
 

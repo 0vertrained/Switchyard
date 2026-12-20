@@ -78,8 +78,14 @@ def summarize(rows: list[dict[str, Any]], spec: Any, done: Any) -> dict[str, Any
             if r["grader"] == "judge" and r["status"] == "answered" and r.get("judge_score") is None
         ]
         tried = [r for r in tried if r not in unjudged]
+        if spec.grader == "none":
+            tried = []  # answered, not graded: no score to give
         scores = [r["score"] if r["score"] is not None else 0.0 for r in tried]
-        latencies = [r["latency_ms"] for r in tried if r["latency_ms"] is not None]
+        latencies = [
+            r["latency_ms"]
+            for r in (mine if spec.grader == "none" else tried)
+            if r["latency_ms"] is not None
+        ]
         low, high = _interval(scores)
         models.append(
             {

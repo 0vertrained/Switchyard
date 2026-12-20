@@ -27,6 +27,23 @@
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE --disputed  grade just the answers they disagree on
 #   bash ~/Switchyard/deploy/mac/evals.sh panel SUITE --report    the result again, with your grades, no new runs
 #
+# Comparing models on the same prompts, every answer graded by both judges:
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C [--batch] [--cap 12] [--answer-cap 20]
+#                                                              each model answers SUITE's prompts once; both
+#                                                              judges grade each model's answers (--cap is
+#                                                              each judge run's; --answer-cap all answers')
+#   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE-MODEL --disputed  grade one model's disputed answers
+#   bash ~/Switchyard/deploy/mac/evals.sh compare RUN --report    the models side by side, with your grades
+#   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C --run-id RUN
+#                                                              pick a comparison up again where it stopped
+#
+# The eval engine's key may spend $5 a day. A batch is sent only if its worst case fits, so a
+# comparison judged in batches needs more for the day it runs, then the $5 again:
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh budget 60             raise the eval key's daily budget to $60
+#   bash ~/Switchyard/deploy/mac/evals.sh budget 5              and back
+#
 # Catching a change that makes answers worse:
 #
 #   bash ~/Switchyard/deploy/mac/evals.sh baseline RUN           keep a finished run as its suite's baseline
@@ -57,10 +74,22 @@ JUDGES="anthropic/claude-sonnet-5-5,anthropic/claude-opus-5-5"
 DISPUTED=""
 REPORT_ONLY=""
 BATCH=""
+MODELS_GIVEN=""
+ANSWER_CAP="20.00"
+RUN=""
 
 ACTION="run"
 case "${1:-}" in
-  samples | grade | judge | agreement | panel) ACTION="$1"; shift ;;
+  samples | grade | judge | agreement | panel | compare) ACTION="$1"; shift ;;
+  budget)
+    [ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
+    said="$(docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml exec -T gateway \
+      python - evals-budget ${2:+"$2"} < deploy/mac/keys.py 2>&1 || true)"
+    case "$said" in
+      "budget "*) echo "The eval key may spend ${said#budget }."; exit 0 ;;
+      *) echo "${said#fail }" >&2; exit 1 ;;
+    esac
+    ;;
   baseline | gate)
     # Both read a finished run's folder; no worker or key needed. Options go to the command.
     ACTION="$1"
@@ -80,7 +109,9 @@ fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --cap) CAP="${2:?--cap needs dollars}"; shift ;;
-    --models) MODELS="${2:?--models needs a list}"; shift ;;
+    --models) MODELS="${2:?--models needs a list}"; MODELS_GIVEN=yes; shift ;;
+    --answer-cap) ANSWER_CAP="${2:?--answer-cap needs dollars}"; shift ;;
+    --run-id) RUN="${2:?--run-id needs the run id of a comparison}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
     --target) TARGET="${2:?--target needs a number}"; shift ;;
@@ -89,7 +120,7 @@ while [ $# -gt 0 ]; do
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
     --batch) BATCH="--batch" ;;
-    -h | --help) sed -n '2,42p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,59p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -141,14 +172,21 @@ ensure_key() {
     esac
   done
   if [ -n "$(env_get SWITCHYARD_EVALS_KEY)" ] && [ "$want" = "$have" ]; then return 0; fi
-  echo "Making the eval engine a gateway key for: $want"
-  made="$(compose exec -T gateway python - evals-key "$want" < deploy/mac/keys.py 2>&1 || true)"
+  if [ -n "$(env_get SWITCHYARD_EVALS_KEY)" ]; then
+    # The same key, let call more models: it keeps its budget and what it spent today.
+    echo "Letting the eval engine's key call: $want"
+    made="$(compose exec -T gateway python - evals-key "$want" < deploy/mac/keys.py 2>&1 || true)"
+  else
+    echo "Making the eval engine a gateway key for: $want"
+    made="$(compose exec -T gateway python - evals-key "$want" --new < deploy/mac/keys.py 2>&1 || true)"
+  fi
   case "$made" in
     "key "*)
       env_put SWITCHYARD_EVALS_KEY "${made#key }"
       env_put SWITCHYARD_EVALS_MODELS "$want"
       ;;
-    *) echo "The key could not be made: ${made#fail }" >&2; exit 1 ;;
+    "models "*) env_put SWITCHYARD_EVALS_MODELS "$want" ;;
+    *) echo "The key could not be changed: ${made#fail }" >&2; exit 1 ;;
   esac
 }
 
@@ -254,6 +292,34 @@ case "$ACTION" in
     echo
     echo "Grade what they disagree on:  bash $HERE/evals.sh grade $name --disputed"
     echo "Then the result again:        bash $HERE/evals.sh panel $name --report"
+    ;;
+
+  compare)
+    if [ -n "$REPORT_ONLY" ]; then
+      [ -n "$SUITE" ] || { echo "Name the comparison's run, such as ensemble-20261220-20261221-100000-ab12." >&2; exit 2; }
+      compose build --quiet evals
+      compose run --rm --no-deps -T evals switchyard-evals compare "$SUITE"
+      exit $?
+    fi
+    path="$(suite_path)"
+    [ -n "$MODELS_GIVEN" ] || {
+      echo "Name the models to compare: --models ollama-cloud/gemma4:31b,ollama-cloud/kimi-k2.7-code" >&2
+      exit 2
+    }
+    case "$JUDGES" in
+      *,*,*) echo "--judges takes two models." >&2; exit 2 ;;
+      *,*) ;;
+      *) echo "--judges takes two models, such as $JUDGES." >&2; exit 2 ;;
+    esac
+    ensure_key "$MODELS,$JUDGES"
+    start_worker
+    set -- compare-run "$path" --models "$MODELS" --judges "$JUDGES" --cap "${CAP:-12.00}" \
+      --answer-cap "$ANSWER_CAP"
+    if [ -n "$BATCH" ]; then set -- "$@" --batch; fi
+    if [ -n "$RUN" ]; then set -- "$@" --run-id "$RUN"; fi
+    # The runs go on in Temporal if this stops (a closed terminal, a sleeping Mac); --run-id
+    # picks the comparison up again without paying twice.
+    compose exec -T evals switchyard-evals "$@"
     ;;
 
   agreement)

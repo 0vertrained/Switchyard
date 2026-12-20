@@ -8,6 +8,9 @@
     switchyard-evals agreement RUN_ID_OR_SUITE [--grades GRADES.jsonl]
     switchyard-evals panel SUITE [--runs RUN_A,RUN_B] [--grades GRADES.jsonl]
     switchyard-evals grade SUITE --disputed [--runs RUN_A,RUN_B]
+    switchyard-evals compare-run SUITE --models a,b [--judges J1,J2] [--batch] [--cap 12]
+                                 [--answer-cap 20] [--run-id RUN]
+    switchyard-evals compare RUN
     switchyard-evals baseline RUN_ID
     switchyard-evals gate RUN_ID [--baseline RUN_ID_OR_FILE] [--max-drop 0.05] [--max-cost-rise 0.2]
 
@@ -20,6 +23,10 @@ through the provider's batch API at half the price; they usually end within the 
 Or let two judges grade it, each in a run of its own, and grade only the answers they disagree on:
 `grade SUITE --disputed` shows just those, and `panel` says how far the judges agree, settles
 each answer by them or by you, and scores the suite.
+
+To compare models on a suite's prompts, `compare-run` has each model answer once, makes a suite of
+each model's answers, and has both judges grade every one; `compare` puts them side by side, with
+the suite's recorded answers (see compare.py).
 
 `baseline` keeps a finished run as the one later runs of its suite are measured against, and
 `gate` fails (exit 1) when a run does worse than that baseline, or says it cannot tell (exit 3)
@@ -47,6 +54,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from . import activities
+from . import compare as comparing
 from .agreement import agreement, hand_scores, judge_scores, read_grades
 from .agreement import report as agreement_report
 from .gate import EXIT_CODES, GateError, Limits, baseline_path, compare, read_rows, save_baseline
@@ -223,6 +231,48 @@ def _panel(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _compare_run(args: argparse.Namespace) -> int:
+    models = [m.strip() for m in args.models.split(",") if m.strip()]
+    judges = [j.strip() for j in args.judges.split(",") if j.strip()]
+    suite = Path(args.suite)
+    run_id = args.run_id or new_run_id(suite.stem)
+    root = activities.results_root()
+    try:
+        meta = comparing.plan(root, run_id, str(suite), models, judges, args.batch)
+    except ValueError as err:
+        print(f"Cannot compare: {err}.", file=sys.stderr)
+        return 2
+    print(
+        f"Comparison {run_id}. If this stops, the same command with --run-id {run_id} picks it up."
+    )
+    print(f"Its report at any point: compare {run_id} (evals.sh compare {run_id} --report)\n")
+    client = await connect()
+    try:
+        result = await comparing.compare_run(
+            client,
+            TASK_QUEUE,
+            root,
+            meta,
+            cap_usd=args.cap,
+            answer_cap_usd=args.answer_cap,
+            concurrency=args.concurrency,
+        )
+    except ValueError as err:
+        print(f"Cannot compare: {err}.", file=sys.stderr)
+        return 1
+    print()
+    print(comparing.report(result))
+    return 0
+
+
+def _compare(run_id: str) -> int:
+    if not (activities.run_dir(run_id) / "compare.json").exists():
+        print(f"No comparison {run_id}: start one with compare-run.", file=sys.stderr)
+        return 1
+    print(comparing.report(comparing.compare(activities.results_root(), run_id)))
+    return 0
+
+
 def _baseline(run_id: str) -> int:
     try:
         saved = save_baseline(activities.results_root(), activities.run_dir(run_id))
@@ -320,6 +370,21 @@ def main(argv: list[str] | None = None) -> int:
     two.add_argument("suite")
     two.add_argument("--runs", help="two judge-graded runs; by default the newest of each judge")
     two.add_argument("--grades", help="JSON Lines; by default the suite's own grades")
+    vs = commands.add_parser("compare-run", help="models answer once; both judges grade all")
+    vs.add_argument("suite", help="a .parquet or .jsonl suite, such as Ensemble's samples")
+    vs.add_argument("--models", required=True, help="comma-separated, as the gateway names them")
+    vs.add_argument("--judges", default=",".join(comparing.JUDGES), help="two judge models")
+    vs.add_argument("--cap", type=float, default=12.0, help="the most each judge run may spend")
+    vs.add_argument(
+        "--answer-cap", type=float, default=20.0, help="the most the answers may cost, in all"
+    )
+    vs.add_argument(
+        "--concurrency", type=int, default=2, help="answers asked at once, across all models"
+    )
+    vs.add_argument("--batch", action="store_true", help="judge in batches, at half the price")
+    vs.add_argument("--run-id", help="a comparison to pick up again")
+    side = commands.add_parser("compare", help="a comparison's models side by side")
+    side.add_argument("run_id")
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
@@ -343,6 +408,11 @@ def main(argv: list[str] | None = None) -> int:
         return _agreement(args)
     if args.command == "panel":
         return _panel(args)
+    if args.command == "compare-run":
+        args.suite = os.path.abspath(args.suite)
+        return asyncio.run(_compare_run(args))
+    if args.command == "compare":
+        return _compare(args.run_id)
     if args.command == "baseline":
         return _baseline(args.run_id)
     if args.command == "gate":

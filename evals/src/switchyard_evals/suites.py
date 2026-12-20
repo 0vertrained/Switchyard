@@ -8,6 +8,7 @@ A suite is a Parquet or JSON Lines file with one item per row:
     task        optional: what the item is for, such as ensemble.reviewer.review
     answer      optional: an answer already given, such as the one in production, which the
                 model name "recorded" stands for in a run, to grade it without asking again
+    answered_by optional: the model that gave that answer, when a suite is replayed from a run
 
 A plain "prompt" column can stand in for messages: it becomes one user message.
 """
@@ -30,6 +31,7 @@ class Item:
     reference: str = ""
     task: str = ""
     answer: str = ""
+    answered_by: str = ""
 
 
 @dataclass
@@ -56,6 +58,7 @@ def _item(row: dict[str, Any], number: int) -> Item:
         reference=str(row.get("reference") or ""),
         task=str(row.get("task") or ""),
         answer=str(row.get("answer") or ""),
+        answered_by=str(row.get("answered_by") or ""),
     )
 
 
@@ -85,6 +88,7 @@ def save_suite(suite: Suite, path: str | Path) -> Path:
             "reference": [i.reference for i in suite.items],
             "task": [i.task for i in suite.items],
             "answer": [i.answer for i in suite.items],
+            "answered_by": [i.answered_by for i in suite.items],
         }
     )
     pq.write_table(table, path)

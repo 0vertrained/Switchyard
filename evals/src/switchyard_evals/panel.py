@@ -112,6 +112,8 @@ def settle(
         "score": statistics.fmean((s - 1) / 4 for s in settled) if settled else None,
         "pass": sum(s >= PASS_SCORE for s in settled) / len(settled) if settled else None,
         "judges": agreement(first, second),
+        # Each settled answer's score, 1 to 5, for comparing models item by item.
+        "settled": {**by_judges, **by_you},
     }
 
 

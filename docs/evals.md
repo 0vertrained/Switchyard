@@ -54,6 +54,7 @@ letters, facts and a label. It is what CI runs.
 | `token_f1` | the overlap of the answer's words with the reference's, from 0 to 1 |
 | `label` | 1 when the answer's first word or line is the reference label |
 | `judge` | a model scores the answer from 1 to 5 against the request and the reference, if any; 4 or more passes |
+| `none` | nothing: the run only answers, for a comparison to judge later (below) |
 
 The summary gives each model's mean score with a 95% bootstrap interval, its pass rate, what it cost,
 and its median and 95th-percentile latency. Two models whose intervals overlap may not really differ.
@@ -167,6 +168,49 @@ bash ~/Switchyard/deploy/mac/evals.sh judge ensemble-YYYYMMDD --batch --cap 6   
   holding the prompts and answers (it would keep them 29 days otherwise).
 - Only judges whose provider has a batch API can batch, which today means the Anthropic models.
 
+### Comparing models on Ensemble's prompts
+
+A suite of Ensemble's samples can also be answered again by other models, to see which would have done
+the work as well for less. A model asked twice gives two different answers, and two judges must grade the
+very same answer for their agreement to mean anything, so a comparison goes in three steps:
+
+1. Each model answers the suite's prompts once, in one run that grades nothing (`--grader none`).
+2. Each model's answers become a suite of their own, a replay, named for the model
+   (`ensemble-20261220-kimi-k2.7-code`): the same prompts, with that model's answers as the recorded
+   ones. An item it failed to answer is left out of its replay, not graded as an empty answer.
+3. Both judges grade each replay, as they grade any suite, and the panel settles each answer: by the
+   judges where they agree, by you where they don't.
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh budget 60
+bash ~/Switchyard/deploy/mac/evals.sh compare ensemble-20261220 --batch \
+  --models ollama-cloud/gemma4:31b,ollama-cloud/kimi-k2.7-code,ollama-cloud/glm-5.4
+bash ~/Switchyard/deploy/mac/evals.sh grade ensemble-20261220-kimi-k2.7-code --disputed   # for each model
+bash ~/Switchyard/deploy/mac/evals.sh compare ensemble-20261220-20261221-090000-ab12 --report
+bash ~/Switchyard/deploy/mac/evals.sh budget 5
+```
+
+The report puts each model beside the suite's recorded answers, the ones Ensemble got in production:
+answered, settled and still to grade; the score and pass rate over its own settled answers; the same over
+only the prompts every model has a settled answer for, which is the fairer comparison; what its answers
+cost; what judging them cost; and its median latency.
+
+- Answers are asked two at a time across all the models (`--concurrency`), since Ollama Cloud's plans
+  allow three requests at once and Ensemble may be using one. Ensemble's prompts are long (about 13,000
+  tokens in and 4,400 out on average), so three models on 142 prompts take a few hours.
+- `--answer-cap` (default $20) stops the answers, all models together, at that price; `--cap` (default
+  $12) is each judge run's, one per judge per model. Every model on the comparison needs a price in the
+  config: the gateway refuses to call a model it cannot price.
+- Judged in batches, each model's two judge runs hold back about $16 of the eval key's budget while they
+  run (twice the likely $7.70, as above). All the models' batches go at once, so raise the key's budget
+  with `evals.sh budget` for the day (three models: about $50 held for judging, plus the answers) and
+  put it back to $5 after. The key, let call more models, keeps its budget and what it spent that day.
+- The runs go on in Temporal if the command stops (a closed terminal, a sleeping Mac). The command prints
+  the comparison's run id first; the same command with `--run-id RUN` picks up where it stopped, paying
+  again for nothing. `compare RUN --report` reports at any point, from what is in the runs' folders.
+- The warehouse keeps replays apart from the requests they were sampled from: `request_grades` and
+  `graded_requests` grade the answers Ensemble got, not another model's (see docs/warehouse.md).
+
 ## Regression gates
 
 A change to a route, a prompt or a model should not quietly make answers worse. Keep a good run as the
@@ -224,8 +268,11 @@ Compose stack.
 stops new calls and the cut falls evenly across models; a call that fails for good is recorded and the run
 goes on; a judge grades, one call at a time or in batches; a batch whose worst case is over the cap is not
 sent, and a rerun with a higher cap judges what it left; recorded answers are judged without a single call
-to a model; and a worker killed with calls in flight is replaced by another that finishes the run with
-every answer paid for once. The gateway's batches are tested against a fake of Anthropic's batch API:
+to a model; a worker killed with calls in flight is replaced by another that finishes the run with
+every answer paid for once; and a comparison asks each model once, has both judges grade each model's own
+answers in batches, waits on your grades for the disputed ones, settles them when run again without a
+single new call, leaves out a model that answered nothing, and does not overwrite another comparison's
+replays. The gateway's batches are tested against a fake of Anthropic's batch API:
 counted once however often they are read, refused when their worst case would overspend, never sent twice
 under one idempotency key, counted by the sweep when nobody reads them, and readable only by their key. The
 agreement numbers are checked against hand-worked cases, and the grading page's API against a live server.

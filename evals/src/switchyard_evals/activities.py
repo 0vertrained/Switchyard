@@ -132,7 +132,9 @@ async def answer_item(call: ItemCall) -> Answered:
                 "text": item.answer,
                 "cost_usd": 0.0,
                 "provider": "recorded",
-                "answered_by": "recorded",
+                # A replayed suite's answers came from a model in an earlier run; a sampled
+                # suite's, from production.
+                "answered_by": item.answered_by or "recorded",
             },
         )
         return Answered(call.item_id, call.model, ok, 0.0, "" if ok else "no recorded answer")
@@ -408,10 +410,12 @@ def _row(
         if judgment and judgment["ok"]:
             judge_score = int(judgment["score"])
             score = (judge_score - 1) / 4
-    elif answered:
+    elif answered and grader != "none":
         score = graders.SCORERS[grader](text, item.reference)
     if grader == "judge":
         passed = judge_score is not None and judge_score >= graders.PASS_SCORE
+    elif grader == "none":
+        passed = None
     else:
         passed = score is not None and score >= 1.0
     return {

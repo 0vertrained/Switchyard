@@ -19,6 +19,7 @@ import pyarrow.parquet as pq
 import pytest
 import pytest_asyncio
 from switchyard_evals import activities
+from switchyard_evals import compare as comparing
 from switchyard_evals.cli import make_worker
 from switchyard_evals.client import BatchReply, BatchState, ModelError, Reply
 from switchyard_evals.shapes import RunSpec
@@ -34,6 +35,15 @@ QUESTIONS = [
     for n in range(1, 7)
 ]
 MODELS = ["right-1", "right-2", "wrong", "flaky"]
+
+
+def fake_judgment(judge: str, content: str) -> int:
+    """judge gives 5 to the answer "4" (to 2 + 2) and 2 to the rest; judge-2, a softer one,
+    also passes any other number, so the two disagree on right answers other than 4."""
+    answer = content.split("## The answer to grade\n", 1)[1].split("\n", 1)[0].strip()
+    if answer == "4":
+        return 5
+    return 4 if judge == "judge-2" and answer.isdigit() else 2
 
 
 class FakeModels:
@@ -54,11 +64,12 @@ class FakeModels:
         self.polls: Counter[str] = Counter()
         self.deleted: set[str] = set()
         self.worst_each = 0.01  # each batched judgment's worst case
+        self.judge_of: dict[str, str] = {}
 
     async def submit_batch(  # type: ignore[no-untyped-def]
         self, model, requests, *, task, session, idempotency_key, max_cost_usd
     ) -> BatchState:
-        assert model == "judge" and task == "eval.judge"
+        assert model.startswith("judge") and task == "eval.judge"
         estimate = len(requests) * self.worst_each
         if idempotency_key in self.by_name:
             return BatchState(self.by_name[idempotency_key], "submitted", estimate)
@@ -70,6 +81,7 @@ class FakeModels:
             )
         batch_id = f"batch_{len(self.sent) + 1}"
         self.sent[batch_id] = list(requests)
+        self.judge_of[batch_id] = model
         self.by_name[idempotency_key] = batch_id
         return BatchState(batch_id, "submitted", estimate)
 
@@ -81,7 +93,7 @@ class FakeModels:
             return BatchState(batch_id, "in_progress")
         replies = []
         for custom_id, messages in self.sent[batch_id]:
-            score = 5 if "## The answer to grade\n4" in messages[-1]["content"] else 2
+            score = fake_judgment(self.judge_of[batch_id], messages[-1]["content"])
             reason = json.dumps({"score": score, "reason": "batched"})
             replies.append(BatchReply(custom_id, True, reason, 50, 10, self.cost / 2))
         return BatchState(batch_id, "ended", replies=tuple(replies))
@@ -91,11 +103,11 @@ class FakeModels:
 
     async def complete(self, model, messages, *, task, session) -> Reply:  # type: ignore[no-untyped-def]
         content = messages[-1]["content"]
-        if model == "judge":
+        if model.startswith("judge"):
             if self.judged >= self.judge_budget:
                 raise ModelError("HTTP 429: this key has spent its daily budget", retryable=False)
             self.judged += 1
-            score = 5 if "## The answer to grade\n4" in content else 2
+            score = fake_judgment(model, content)
             return Reply(
                 json.dumps({"score": score, "reason": "fake"}),
                 50,
@@ -345,3 +357,137 @@ async def test_a_batch_whose_worst_case_is_over_the_cap_is_not_sent(
     again = (await run(env, spec, f"q-{uuid.uuid4()}"))["models"][0]
     assert again["unjudged"] == 0 and again["pass_rate"] == 1.0
     assert len(models.sent) == 1
+
+
+async def test_models_are_compared_on_the_same_answers_by_both_judges(
+    env, suite, results, monkeypatch
+) -> None:
+    calls: Counter[tuple[str, str]] = Counter()
+    models = FakeModels(calls)
+    use(models, monkeypatch)
+    queue = f"q-{uuid.uuid4()}"
+    meta = comparing.plan(
+        results, "arith-cmp", str(suite), ["right-1", "wrong"], ["judge", "judge-2"], batch=True
+    )
+
+    async def compare() -> dict:
+        async with make_worker(env.client, queue):
+            return await comparing.compare_run(
+                env.client,
+                queue,
+                results,
+                meta,
+                cap_usd=5.0,
+                answer_cap_usd=5.0,
+                poll_seconds=0.2,
+                say=lambda _: None,
+            )
+
+    result = await compare()
+
+    assert sum(calls.values()) == 12 and set(calls.values()) == {1}, "each model answers once"
+    assert len(models.sent) == 4, "one batch per judge per model's answers"
+    replay = (results / "suites" / "arith-right-1.jsonl").read_text().splitlines()
+    replay = [json.loads(line) for line in replay]
+    assert {r["answered_by"] for r in replay} == {"right-1"} and replay[1]["answer"] == "4"
+    judged = meta["replays"]["right-1"]["judge_runs"]["judge"]
+    graded = pq.read_table(results / judged / "results.parquet").to_pylist()
+    assert {r["answered_by"] for r in graded} == {"right-1"}, "the judges graded its answers"
+
+    rows = {r["model"]: r for r in result["rows"]}
+    assert set(rows) == {"right-1", "wrong"}, "no recorded row: the suite has no answers"
+    # judge fails every right answer but "4", which judge-2 passes: five disputes.
+    assert rows["right-1"]["waiting"] == 5 and len(rows["right-1"]["settled"]) == 1
+    assert rows["wrong"]["waiting"] == 0 and rows["wrong"]["score"] == 0.25
+    assert rows["wrong"]["pass"] == 0.0 and result["common"] == 1
+    assert "evals.sh grade arith-right-1 --disputed" in comparing.report(result)
+
+    # You grade the five; the comparison, run again, settles them and pays for nothing new.
+    grades = results / "grades" / "arith-right-1.jsonl"
+    grades.parent.mkdir(parents=True, exist_ok=True)
+    grades.write_text(
+        "".join(json.dumps({"id": f"q{n}", "score": 4}) + "\n" for n in (1, 3, 4, 5, 6))
+    )
+    sent = len(models.sent)
+    again = await compare()
+
+    assert sum(calls.values()) == 12 and len(models.sent) == sent
+    right = next(r for r in again["rows"] if r["model"] == "right-1")
+    assert right["waiting"] == 0 and right["pass"] == 1.0
+    assert right["score"] == pytest.approx((1.0 + 5 * 0.75) / 6)
+    assert again["common"] == 6
+    assert comparing.compare(results, "arith-cmp")["rows"] == again["rows"]
+
+    # Another comparison does not overwrite these replays.
+    other = comparing.plan(
+        results, "arith-cmp2", str(suite), ["right-1"], ["judge", "judge-2"], batch=True
+    )
+    with pytest.raises(ValueError, match="from run arith-cmp already"):
+        comparing.write_replay(results, other, "right-1")
+
+
+def test_a_comparison_is_planned_once_and_checked(tmp_path) -> None:
+    suite = tmp_path / "s.jsonl"
+    suite.write_text(json.dumps(QUESTIONS[0]) + "\n")
+    assert (
+        comparing.replay_name("ensemble-20261220", "ollama-cloud/deepseek-v4-pro:0813")
+        == "ensemble-20261220-deepseek-v4-pro-0813"
+    )
+    with pytest.raises(ValueError, match="two different judges"):
+        comparing.plan(tmp_path, "s-1", str(suite), ["a"], ["j", "j"], False)
+    with pytest.raises(ValueError, match="recorded answers"):
+        comparing.plan(tmp_path, "s-1", str(suite), ["recorded"], ["j", "k"], False)
+    meta = comparing.plan(tmp_path, "s-20261221-100000-ab12", str(suite), ["a/m"], ["j", "k"], True)
+    assert meta["replays"]["a/m"]["judge_runs"] == {
+        "j": "s-m-20261221-100000-ab12-judge1",
+        "k": "s-m-20261221-100000-ab12-judge2",
+    }
+    again = comparing.plan(
+        tmp_path, "s-20261221-100000-ab12", str(suite), ["a/m"], ["j", "k"], True
+    )
+    assert again == meta
+    with pytest.raises(ValueError, match="start a new comparison"):
+        comparing.plan(
+            tmp_path, "s-20261221-100000-ab12", str(suite), ["a/m", "b"], ["j", "k"], True
+        )
+
+
+async def test_a_run_graded_by_nothing_only_answers(env, suite, results, monkeypatch) -> None:
+    use(FakeModels(Counter()), monkeypatch)
+    spec = RunSpec("answers", str(suite), ["right-1"], grader="none", cap_usd=5.0)
+    summary = await run(env, spec, f"q-{uuid.uuid4()}")
+
+    (entry,) = summary["models"]
+    assert entry["answered"] == 6 and entry["mean_score"] is None and entry["pass_rate"] is None
+    assert entry["p50_latency_ms"] == 12.0
+    rows = pq.read_table(results / "answers" / "results.parquet").to_pylist()
+    assert {r["score"] for r in rows} == {None} and {r["answer"] for r in rows} >= {"4"}
+
+
+async def test_a_model_that_gives_no_answers_is_not_judged(
+    env, suite, results, monkeypatch
+) -> None:
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
+    queue = f"q-{uuid.uuid4()}"
+    meta = comparing.plan(
+        results, "arith-none", str(suite), ["right-1", "broken"], ["judge", "judge-2"], batch=True
+    )
+    async with make_worker(env.client, queue):
+        result = await comparing.compare_run(
+            env.client,
+            queue,
+            results,
+            meta,
+            cap_usd=5.0,
+            answer_cap_usd=5.0,
+            poll_seconds=0.2,
+            say=lambda _: None,
+        )
+
+    assert len(models.sent) == 2, "only right-1's answers went to the judges"
+    assert not (results / "suites" / "arith-broken.jsonl").exists()
+    broken = next(r for r in result["rows"] if r["model"] == "broken")
+    assert broken["status"].startswith("no answers (6 failed)")
+    assert result["common"] == 1, "the items every model with answers has settled"
+    assert "broken" in comparing.report(result)

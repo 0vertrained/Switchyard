@@ -7,6 +7,8 @@
     label      1 when the answer's first word or line is the reference label
     judge      a model reads the item, the reference if there is one, and the answer, and scores
                it from 1 to 5; that is mapped to 0 to 1, and 4 or more counts as a pass
+    none       no grade: the run only answers, to be judged later as a suite of its own (see
+               replay.py), so that every judge grades the very same answers
 
 Normalizing lowercases, drops punctuation and English articles, and squeezes spaces, so
 "The Canberra." and "canberra" are the same answer.
@@ -20,7 +22,7 @@ import string
 from collections import Counter
 from dataclasses import dataclass
 
-GRADERS = ("exact", "last_line", "token_f1", "label", "judge")
+GRADERS = ("exact", "last_line", "token_f1", "label", "judge", "none")
 PASS_SCORE = 4
 
 _ARTICLES = re.compile(r"\b(a|an|the)\b")
