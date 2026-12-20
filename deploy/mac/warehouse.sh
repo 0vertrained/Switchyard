@@ -24,6 +24,7 @@ esac
 
 [ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
 mkdir -p data/warehouse
-compose() { docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml --profile warehouse "$@"; }
-compose build --quiet warehouse
-exec compose run --rm -T warehouse "${@:-run}"
+COMPOSE=(docker compose --progress quiet -f compose.yaml -f deploy/mac/compose.mac.yaml --profile warehouse)
+"${COMPOSE[@]}" build --quiet warehouse
+if [ $# -eq 0 ]; then set -- run; fi
+exec "${COMPOSE[@]}" run --rm -T warehouse "$@"
