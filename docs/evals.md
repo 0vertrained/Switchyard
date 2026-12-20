@@ -237,5 +237,5 @@ commands on their exit codes. CI also runs the smoke suite through the real gate
 
 - About a hundred of Ensemble's answers graded by two judges, with the disputed ones graded by hand, and
   the judges' agreement written up.
-- Results in Cloud Storage and BigQuery arrive with the warehouse (Phase 4); for now they stay as Parquet
-  in the run's folder.
+- Results also load into the warehouse (Phase 4, [docs/warehouse.md](warehouse.md)), without the answers,
+  references or judges' reasons, which stay in the run's folder.

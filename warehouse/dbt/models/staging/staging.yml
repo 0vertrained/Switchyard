@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: stg_requests
+    description: One row per request the gateway admitted, from the request logs.
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
+      - name: day
+        description: The UTC date of the request.
+        data_tests: [not_null]
+      - name: outcome
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ok, error, stream_error, client_cancelled]
+      - name: cost_usd
+        data_tests: [not_null]
+  - name: stg_eval_results
+    columns:
+      - name: run_id
+        data_tests: [not_null]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [answered, failed, not_run]
+  - name: stg_eval_runs
+    columns:
+      - name: run_id
+        data_tests: [unique, not_null]
+  - name: stg_grades
+    columns:
+      - name: item_id
+        data_tests: [not_null]

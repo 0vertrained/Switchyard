@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: fct_requests
+    description: One row per request the gateway admitted. The ledger, in the warehouse.
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
+  - name: daily_spend
+    description: Spend per day, key and model.
+  - name: task_daily
+    description: Cost, errors and latency per day and task.
+  - name: provider_health
+    description: Errors, timeouts, fallbacks and latency per day, provider and model.
+  - name: sessions
+    description: One row per named session, such as an Ensemble run.
+    columns:
+      - name: session
+        data_tests: [unique, not_null]
+  - name: eval_model_scores
+    description: Each model's score, pass rate and cost in each eval run.
+  - name: request_grades
+    description: Every grade of a sampled request, by judge or by hand, on the 1 to 5 scale.
+    columns:
+      - name: score
+        data_tests: [not_null]
+  - name: graded_requests
+    description: Sampled requests with a settled grade beside their cost and latency.
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
+  - name: quality_by_task_model
+    description: Mean score, pass rate and cost per task and model, over graded requests.

@@ -1,0 +1,22 @@
+# Where the models are built. No secrets here: DuckDB is a local file, and BigQuery uses
+# Google's application default credentials (gcloud auth application-default login, or
+# GOOGLE_APPLICATION_CREDENTIALS pointing at a service account's key).
+switchyard:
+  target: "{{ env_var('SWITCHYARD_WAREHOUSE_TARGET', 'duckdb') }}"
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('SWITCHYARD_WAREHOUSE_DUCKDB', 'switchyard.duckdb') }}"
+      schema: "{{ env_var('SWITCHYARD_WAREHOUSE_DATASET', 'switchyard') }}"
+      threads: 4
+    bigquery:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('SWITCHYARD_BQ_PROJECT', 'set-SWITCHYARD_BQ_PROJECT') }}"
+      dataset: "{{ env_var('SWITCHYARD_WAREHOUSE_DATASET', 'switchyard') }}"
+      location: "{{ env_var('SWITCHYARD_BQ_LOCATION', 'US') }}"
+      threads: 4
+      job_execution_timeout_seconds: 300
+      job_retries: 1
+      # No query may read more than 10 GB, well inside the free tier's 1 TB a month.
+      maximum_bytes_billed: 10000000000

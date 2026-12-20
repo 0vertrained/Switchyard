@@ -1,0 +1,15 @@
+version: 2
+
+sources:
+  - name: raw
+    description: What the loader writes, one table per kind of file. See warehouse/src/switchyard_warehouse/schema.py.
+    schema: "{{ target.schema }}_raw"
+    tables:
+      - name: requests
+        description: Every row of every request-log file, as written; a request can appear twice if its file was written twice.
+      - name: eval_results
+        description: One row per suite item and model per eval run, without the answer, reference or judge's reasons.
+      - name: eval_runs
+        description: One row per finished eval run.
+      - name: grades
+        description: Hand grades, one row per line of a suite's grades file, without notes.

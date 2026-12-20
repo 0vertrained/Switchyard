@@ -21,6 +21,9 @@ switchyard-evals = { workspace = true }
 
 [tool.uv.workspace]
 members = ["gateway", "tools/fake_provider", "evals"]
+# The warehouse is a project of its own, with its own lock: dbt pins much of its dependency
+# tree, and none of that should reach the gateway or the eval worker.
+exclude = ["warehouse"]
 
 [dependency-groups]
 dev = [
@@ -55,3 +58,6 @@ ignore = [
 "**/tests/**" = ["S105", "S106"]
 # The grading page's HTML and script are one long string.
 "evals/src/switchyard_evals/grading.py" = ["E501"]
+# The warehouse puts its own table and column names into SQL, each checked to be a plain
+# name by _check_name; every value goes in as a query parameter.
+"warehouse/**" = ["S608"]

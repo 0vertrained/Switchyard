@@ -137,6 +137,29 @@ services:
     # Results land in data/evals beside this file, to open with any Parquet reader.
     volumes: ["./data/evals:/data/evals"]
 
+  # The warehouse: the request logs and eval results, loaded and modelled with dbt. It runs when
+  # asked (docker compose --profile warehouse run --rm warehouse), reads the logs and results
+  # without changing them, and keeps its DuckDB file in data/warehouse. See docs/warehouse.md.
+  warehouse:
+    profiles: [warehouse]
+    build:
+      context: ./warehouse
+      args: {TARGET: "${SWITCHYARD_WAREHOUSE_TARGET:-duckdb}"}
+    image: switchyard-warehouse:dev
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      # Read only, to check the warehouse against the ledger.
+      SWITCHYARD_DATABASE_URL: postgresql://switchyard:switchyard-local-only@postgres:5432/switchyard
+      SWITCHYARD_WAREHOUSE_TARGET: ${SWITCHYARD_WAREHOUSE_TARGET:-duckdb}
+      SWITCHYARD_BQ_PROJECT: ${SWITCHYARD_BQ_PROJECT:-}
+      SWITCHYARD_BQ_LOCATION: ${SWITCHYARD_BQ_LOCATION:-US}
+      SWITCHYARD_WAREHOUSE_SETTLING_SECONDS: ${SWITCHYARD_WAREHOUSE_SETTLING_SECONDS:-}
+    volumes:
+      - request-logs:/data/request-logs:ro
+      - ./data/evals:/data/evals:ro
+      - ./data/warehouse:/data/warehouse
+
 volumes:
   postgres-data:
   request-logs:

@@ -34,6 +34,7 @@ in the project plan.
 | Prompt identity | A keyed hash (HMAC-SHA-256 with `SWITCHYARD_PROMPT_HASH_KEY`), so repeated prompts can be counted but a guessed prompt cannot be confirmed | The prompt |
 | Content samples, for keys with `sample_rate` above 0 | That share of successful requests' messages and answers, redacted, for 30 days, in PostgreSQL only | Anything from a sensitive key; anything unredacted; anything in the Parquet logs |
 | Sensitive keys (`sensitive: true`) | Metadata only | Prompt hash, cached responses, samples |
+| Warehouse (DuckDB file, or BigQuery) | The request log's fields; eval scores, costs and timings; hand grades' scores | Prompt or response text; eval answers, references and judges' reasons; graders' notes; content samples |
 | Metrics | Route, provider, model, outcome, reason | Key ids, teams, request ids |
 | Traces | Request and upstream-call spans | Request bodies; the collector deletes any authorization header attributes |
 
@@ -53,6 +54,12 @@ engine deletes each batch once its judgments are saved; other callers should do 
 with `DELETE /v1/batches/{id}`, which the gateway allows only after the batch's cost is
 counted. A batch can be read and deleted only with the key that sent it.
 
+The warehouse (Phase 4) reads the request logs and eval results without changing them, and
+drops every text column before it writes anything; a test checks that none of their text
+arrives. On the Mac it is a DuckDB file in `data/warehouse` and nothing leaves the machine;
+dbt's usage reporting is turned off. With BigQuery as the target, the same rows go to the
+Google Cloud project named in `.env`, using a key you mount for the warehouse service.
+
 ## Supply chain and runtime
 
 - Containers run as a non-root user; the runtime image holds the Python base, the
@@ -70,5 +77,4 @@ counted. A batch can be read and deleted only with the key that sent it.
 - Rotating provider keys without a restart.
 - A per-provider concurrency cap, so a hanging provider cannot take most of the
   gateway's in-flight slots.
-- Proper PII detection for samples (Phase 3), and samples in a separate, restricted
-  BigQuery dataset rather than the main database (Phase 4).
+- Proper PII detection for samples (Phase 3).

@@ -1,0 +1,24 @@
+# Switchyard's warehouse models. The same models run on DuckDB on one machine and on BigQuery
+# for the shared deployment; see docs/warehouse.md. The loader fills <dataset>_raw first.
+name: switchyard
+version: "1.0.0"
+config-version: 2
+profile: switchyard
+
+model-paths: [models]
+macro-paths: [macros]
+test-paths: [tests]
+clean-targets: [target]
+
+flags:
+  # dbt otherwise reports usage to dbt Labs. Nothing about this warehouse leaves the machine.
+  send_anonymous_usage_stats: false
+
+models:
+  switchyard:
+    staging:
+      +schema: staging
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table

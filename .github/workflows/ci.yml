@@ -55,11 +55,41 @@ jobs:
       - run: uv sync --frozen
       - run: uv run pytest -q
 
+  # The warehouse is a project of its own, with its own lock (see warehouse/pyproject.toml).
+  warehouse:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_USER: switchyard
+          POSTGRES_PASSWORD: switchyard-ci-only
+          POSTGRES_DB: switchyard_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U switchyard"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      SWITCHYARD_TEST_DATABASE_URL: postgresql://switchyard:switchyard-ci-only@127.0.0.1:5432/switchyard_test
+    defaults:
+      run:
+        working-directory: warehouse
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen --extra bigquery
+      - run: uv run pytest -q
+
   # Builds the images and runs the Phase 1 failure drill against the Compose stack:
   # rate limits, failover during an outage, and the ledger against provider usage.
   drill:
     runs-on: ubuntu-24.04
-    needs: [lint, test]
+    needs: [lint, test, warehouse]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,6 +125,18 @@ jobs:
           SWITCHYARD_EVALS_KEY="$key" docker compose --profile evals up -d --build --wait temporal evals
           docker compose --profile evals exec -T evals \
             switchyard-evals run /app/suites/smoke.jsonl --models default --cap 0.5
+      # The warehouse the way the Mac runs it, on everything above: the drills' requests and the
+      # smoke run, loaded, modelled and tested, then checked against the ledger. The gateway
+      # writes its log a minute at a time, so it is given that minute first; nothing else
+      # sends requests then, so the check can cover every request.
+      - name: Warehouse
+        run: |
+          mkdir -p data/warehouse && chmod 777 data/warehouse
+          sleep 75
+          docker compose --profile warehouse run --rm -T warehouse run
+          docker compose --profile warehouse run --rm -T warehouse report
+          docker compose --profile warehouse run --rm -T \
+            -e SWITCHYARD_WAREHOUSE_SETTLING_SECONDS=0 warehouse reconcile
       - name: Gateway logs
         if: failure()
         run: docker compose --profile evals logs gateway fake-a fake-b postgres temporal evals

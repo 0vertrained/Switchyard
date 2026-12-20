@@ -1,6 +1,6 @@
 # Common tasks. Run `make help` for the list.
 
-.PHONY: help sync lint fmt test test-db up down logs drill drill-hang eval-smoke load fake-a fake-b run
+.PHONY: help sync lint fmt test test-db test-warehouse warehouse up down logs drill drill-hang eval-smoke load fake-a fake-b run
 
 # A separate database: the PostgreSQL tests drop and recreate their tables.
 TEST_DB_URL ?= postgresql://switchyard:switchyard-local-only@127.0.0.1:5432/switchyard_test
@@ -26,6 +26,14 @@ test-db: ## All tests, including PostgreSQL ones, in a test database on the Comp
 	docker compose up -d --wait postgres
 	docker compose exec -T postgres sh -c 'createdb -U switchyard switchyard_test 2>/dev/null || true'
 	SWITCHYARD_TEST_DATABASE_URL=$(TEST_DB_URL) uv run pytest -q
+
+test-warehouse: ## The warehouse's tests: loader, dbt models on DuckDB, BigQuery loader (Phase 4)
+	cd warehouse && uv sync --extra bigquery && uv run pytest -q
+
+warehouse: ## Load the running stack's logs and eval results, build the models, check them
+	mkdir -p data/warehouse
+	docker compose --profile warehouse run --rm warehouse run
+	docker compose --profile warehouse run --rm warehouse reconcile
 
 up: ## Start the local stack (gateway, Postgres, fakes, tracing, metrics, dashboards)
 	docker compose up -d --build --wait

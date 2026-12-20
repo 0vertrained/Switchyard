@@ -27,6 +27,6 @@ Ensemble's carry its owner's code, and another app's could carry anything.
   Ensemble's traffic rather than with the eval engine.
 - The masking is regular expressions, not a PII detector. That is acceptable for an owner's own traffic in
   their own database. Before a sample reaches a judge, or anyone else's traffic is kept, Presidio runs
-  (Phase 3), and samples move to a restricted BigQuery dataset with column-level access (Phase 4).
+  (Phase 3). Samples stay in Postgres: the warehouse holds their grades, not their content (ADR 0009).
 - Samples are large. They are queued apart from the ledger, at most 2,000 at a time, so an outage of the
   database drops samples before it drops the ledger records that budgets depend on.

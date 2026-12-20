@@ -15,8 +15,10 @@ model calls through it, each one tagged with the agent role and run it is for.
 The eval engine (Phase 3) is under way: suites graded across models on Temporal, through
 the gateway and within a spending cap, a judge model checked against hand grades of
 Ensemble's real answers, and a regression gate that fails a run that does worse than its
-baseline. The warehouse, the learned router, Kubernetes and
-the self-hosted tier come after (see [Roadmap](#roadmap)).
+baseline. The warehouse (Phase 4) is under way: the request logs, eval results and hand grades
+loaded and modelled with dbt, on DuckDB on one machine or BigQuery for a shared deployment, and checked
+against the ledger. The learned router, Kubernetes and the self-hosted tier come after (see
+[Roadmap](#roadmap)).
 
 ## What it does
 
@@ -47,6 +49,9 @@ the self-hosted tier come after (see [Roadmap](#roadmap)).
 - **Batches at half the price.** `POST /v1/batches` sends many requests to Anthropic's batch
   API at once, under the same keys, allowlists and budgets; a batch reserves its worst case
   against the key's budget until its results are counted, once, in the ledger.
+- **A warehouse, modelled with dbt.** Spend, latency, provider health and sessions over time, and
+  every sampled request with a settled grade beside what it cost, on DuckDB or BigQuery, with no prompt
+  or answer text in it. See [docs/warehouse.md](docs/warehouse.md).
 - **Samples for evaluation, only by opt-in.** A key can keep a share of its requests'
   content, redacted and deleted after 30 days, for the eval engine to grade. Sensitive
   keys never can.
@@ -181,7 +186,7 @@ docs/                 architecture decisions, local stack guide, results
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
 | 3 | Evaluation engine on Temporal: datasets, judges, regression gates | In progress |
-| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Planned |
+| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
 | 5 | Learned router with shadow mode and canary rollout | Planned |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
 | 7 | Self-hosted tier: vLLM on a home GPU over Tailscale | Planned |
@@ -194,6 +199,7 @@ make sync      # install
 make test      # 130 tests, no database needed (the eval tests start a Temporal dev server)
 make test-db   # all 140, including PostgreSQL, against the Compose database
 make lint
+make test-warehouse  # the warehouse's own tests: loader, dbt models on DuckDB, BigQuery compile
 ```
 
 ## License
