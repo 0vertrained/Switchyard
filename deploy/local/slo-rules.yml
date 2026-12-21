@@ -1,0 +1,132 @@
+# Switchyard's objectives and alerts (docs/slos.md, ADR 0012). Prometheus loads this file; the tests
+# in slo-rules.test.yml say what fires when, and run in CI:
+#
+#   docker run --rm -v "$PWD/deploy/local:/c" --entrypoint promtool prom/prometheus:v3.17.0 \
+#     test rules /c/slo-rules.test.yml
+#
+# Objectives, over 30 days:
+#   availability  99.5% of valid requests answered: bad when the gateway or a provider failed one
+#                 (a 5xx, or a stream cut short); a client's own error or cancel is neither
+#   overhead      99% of answered requests with at most 50 ms added by the gateway itself
+#
+# Budget alerts follow the multi-window burn rates of Google's SRE workbook: fast (14.4 times the
+# sustainable rate, 2% of a month's budget in an hour) pages; slow (6 times, 5% in six hours) makes a
+# ticket. Each also needs enough requests in its window that a single failure in a quiet hour cannot
+# page anyone, since this gateway can go hours between calls.
+
+groups:
+  - name: switchyard-slis
+    interval: 30s
+    rules:
+      - record: switchyard:sli_bad:ratio_rate5m
+        expr: sum(rate(switchyard_sli_requests_total{result="bad"}[5m])) / sum(rate(switchyard_sli_requests_total[5m]))
+      - record: switchyard:sli_bad:ratio_rate30m
+        expr: sum(rate(switchyard_sli_requests_total{result="bad"}[30m])) / sum(rate(switchyard_sli_requests_total[30m]))
+      - record: switchyard:sli_bad:ratio_rate1h
+        expr: sum(rate(switchyard_sli_requests_total{result="bad"}[1h])) / sum(rate(switchyard_sli_requests_total[1h]))
+      - record: switchyard:sli_bad:ratio_rate6h
+        expr: sum(rate(switchyard_sli_requests_total{result="bad"}[6h])) / sum(rate(switchyard_sli_requests_total[6h]))
+      - record: switchyard:sli_bad:ratio_rate30d
+        expr: sum(rate(switchyard_sli_requests_total{result="bad"}[30d])) / sum(rate(switchyard_sli_requests_total[30d]))
+      - record: switchyard:sli_requests:increase1h
+        expr: sum(increase(switchyard_sli_requests_total[1h]))
+      - record: switchyard:sli_requests:increase6h
+        expr: sum(increase(switchyard_sli_requests_total[6h]))
+      # The share of answered requests on which the gateway itself spent more than 50 ms.
+      - record: switchyard:overhead_slow:ratio_rate6h
+        expr: 1 - sum(rate(switchyard_gateway_overhead_seconds_bucket{le="0.05"}[6h])) / sum(rate(switchyard_gateway_overhead_seconds_count[6h]))
+      - record: switchyard:overhead_slow:ratio_rate30d
+        expr: 1 - sum(rate(switchyard_gateway_overhead_seconds_bucket{le="0.05"}[30d])) / sum(rate(switchyard_gateway_overhead_seconds_count[30d]))
+      - record: switchyard:overhead:increase6h
+        expr: sum(increase(switchyard_gateway_overhead_seconds_count[6h]))
+      # What is left of each month's error budget: 1 is all of it, 0 none, below 0 overspent.
+      - record: switchyard:availability_budget_left:30d
+        expr: 1 - switchyard:sli_bad:ratio_rate30d / 0.005
+      - record: switchyard:overhead_budget_left:30d
+        expr: 1 - switchyard:overhead_slow:ratio_rate30d / 0.01
+
+  - name: switchyard-alerts
+    rules:
+      - alert: GatewayDown
+        expr: up{job="switchyard-gateway"} == 0
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: The gateway is not answering Prometheus.
+          what_to_do: Run deploy/mac/check.sh, and `docker compose logs gateway`.
+
+      - alert: AvailabilityBudgetBurningFast
+        expr: |
+          switchyard:sli_bad:ratio_rate1h > (14.4 * 0.005)
+          and switchyard:sli_bad:ratio_rate5m > (14.4 * 0.005)
+          and switchyard:sli_requests:increase1h >= 20
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the last hour's requests failed: a month's error budget gone in two days at this rate."
+          what_to_do: See which provider fails in Grafana's Switchyard gateway dashboard, and whether every target of a route is down.
+
+      - alert: AvailabilityBudgetBurningSlowly
+        expr: |
+          switchyard:sli_bad:ratio_rate6h > (6 * 0.005)
+          and switchyard:sli_bad:ratio_rate30m > (6 * 0.005)
+          and switchyard:sli_requests:increase6h >= 50
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the last six hours' requests failed: a month's error budget gone in five days at this rate."
+          what_to_do: Look for a provider failing now and then, or streams cut short.
+
+      - alert: GatewayOverheadSlow
+        expr: |
+          switchyard:overhead_slow:ratio_rate6h > (6 * 0.01)
+          and switchyard:overhead:increase6h >= 50
+        labels: {severity: ticket}
+        annotations:
+          summary: "The gateway itself took over 50 ms on {{ $value | humanizePercentage }} of answers in six hours."
+          what_to_do: Check the Mac's load and the Postgres container; the gateway's own work should take a few milliseconds.
+
+      - alert: ProviderCircuitOpen
+        expr: max by (provider) (switchyard_circuit_open) == 1
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $labels.provider }} has failed often enough that the gateway has been skipping it for ten minutes."
+          what_to_do: Its routes are answering from their next target. Check the provider's status page and its key.
+
+      - alert: RouteFallingBack
+        expr: |
+          sum by (route) (increase(switchyard_fallbacks_total[30m]))
+            / sum by (route) (increase(switchyard_requests_total[30m])) > 0.2
+          and sum by (route) (increase(switchyard_requests_total[30m])) >= 10
+        labels: {severity: ticket}
+        annotations:
+          summary: "Over a fifth of route {{ $labels.route }}'s requests in 30 minutes went past its first target."
+          what_to_do: Its first provider is failing; for ensemble, Claude Haiku's answers are coming from the Ollama backup instead.
+
+      - alert: KeyBudgetSpent
+        expr: increase(switchyard_rejected_total{reason="budget"}[15m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: A key has spent its daily budget, and its requests are refused until midnight UTC.
+          what_to_do: For Ensemble's key this stops Ensemble; `python - status` in keys.py shows its spend. For the eval key, evals.sh budget.
+
+      - alert: LedgerDroppingRecords
+        expr: increase(switchyard_ledger_dropped_total[10m]) > 0
+        labels: {severity: page}
+        annotations:
+          summary: The ledger's buffer is full and request records are being dropped, so spend is going unrecorded.
+          what_to_do: Postgres is down or too slow; check `docker compose ps postgres`.
+
+      - alert: KeyStoreUnreachable
+        expr: switchyard_degraded == 1
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: The gateway cannot reach its key store and is serving keys from its cache.
+          what_to_do: Check the Postgres container. New and revoked keys take effect only once it is back.
+
+      - alert: CanarySwitchedOff
+        expr: increase(switchyard_canary_switched_off_total[1h]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: "The canary on route {{ $labels.route }} did worse than the rest of the route and was switched off."
+          what_to_do: GET /admin/canaries says why (docs/router.md).

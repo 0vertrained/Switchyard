@@ -8,7 +8,7 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phases 1, 2 and 3 of 8 are done, and 4, 5 and 7 are under way.** The gateway runs,
+**Status: Phases 1, 2 and 3 of 8 are done, and 4, 5, 6 and 7 are under way.** The gateway runs,
 fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
 a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
 its model calls through it, each one tagged with the agent role and run it is for.
@@ -26,6 +26,8 @@ its model calls through it, each one tagged with the agent role and run it is fo
   project.
 - **Phase 5, the router,** runs policies in shadow and as guarded canaries. The learned policy is
   next.
+- **Phase 6** has its objectives, error budgets and alerts running on the local stack. Terraform
+  and GKE wait on a Google Cloud project.
 - **Phase 7, a model on a home GPU,** was built and tried on one RTX 3090. It works, but on one card
   it is slower than the cloud and no cheaper a token, so it is not kept running.
 
@@ -168,6 +170,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [Warehouse](docs/warehouse.md): the logs and eval results in DuckDB or BigQuery, modelled with dbt, checked against the ledger
 - [A model on your own GPU](docs/home-gpu.md): llama.cpp on a home PC over Tailscale, priced at its electricity
 - [Routing policies](docs/router.md): rules run in shadow and as canaries, with a guard that switches a worse canary off
+- [Objectives and alerts](docs/slos.md): what the gateway promises, its error budgets, and the alerts that say when they are going
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Phase 3 results](docs/phase-3-results.md): two judges against a person, models compared on Ensemble's prompts, and what the first runs got wrong
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
@@ -203,7 +206,7 @@ docs/                 architecture decisions, local stack guide, results
 | 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Done ([results](docs/phase-3-results.md)) |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
 | 5 | Learned router with shadow mode and canary rollout | In progress: shadow and canaries built (ADR 0011) |
-| 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |
+| 6 | Terraform, GKE Autopilot, SLOs and error budgets | In progress: SLOs, budgets and alerts locally (ADR 0012); GKE waits on a project |
 | 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Built and tried; not kept running |
 | 8 | Write-up: cost and quality results | Planned |
 

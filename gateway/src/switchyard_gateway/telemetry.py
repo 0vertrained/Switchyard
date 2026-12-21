@@ -30,6 +30,13 @@ class Metrics:
             ["route", "provider", "model", "outcome"],
             registry=r,
         )
+        self.sli_requests = Counter(
+            "switchyard_sli_requests_total",
+            "Requests counted for the availability objective (docs/slos.md): good if answered, "
+            "bad if the gateway or a provider failed them. Client errors and cancels: neither.",
+            ["route", "result"],
+            registry=r,
+        )
         self.rejected = Counter(
             "switchyard_rejected_total",
             "Requests refused before reaching a provider.",

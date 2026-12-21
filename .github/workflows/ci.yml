@@ -28,6 +28,16 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      - name: Grafana dashboards match their generator
+        run: |
+          uv run python deploy/local/grafana/dashboard.py
+          git diff --exit-code deploy/local/grafana/dashboards
+      - name: Objectives and alerts (deploy/local/slo-rules.yml)
+        run: |
+          docker run --rm -v "$PWD/deploy/local:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/deploy/local:/c:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 test rules /c/slo-rules.test.yml
 
   test:
     runs-on: ubuntu-24.04

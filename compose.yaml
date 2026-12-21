@@ -88,8 +88,12 @@ services:
     image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.retention.time=7d
-    volumes: ["./deploy/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+      # Over 30 days, so the objectives' monthly windows are whole (docs/slos.md).
+      - --storage.tsdb.retention.time=35d
+    volumes:
+      - ./deploy/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/local/slo-rules.yml:/etc/prometheus/slo-rules.yml:ro
+      - prometheus-data:/prometheus
     ports: ["127.0.0.1:9090:9090"]
 
   grafana:
@@ -166,4 +170,5 @@ services:
 volumes:
   postgres-data:
   request-logs:
+  prometheus-data:
   temporal-state:

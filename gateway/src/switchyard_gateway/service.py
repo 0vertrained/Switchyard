@@ -146,6 +146,16 @@ class _ClosingStreamResponse(StreamingResponse):
                 await self._on_close()
 
 
+def sli_result(outcome: str, status: int) -> str:
+    """good, bad, or "" for a request the availability objective leaves out: a client's own
+    error (a status under 500) or a client that went away."""
+    if outcome == "ok":
+        return "good"
+    if outcome == "stream_error" or (outcome == "error" and status >= 500):
+        return "bad"
+    return ""
+
+
 def task_tag(value: str | None) -> str:
     if not value:
         return "untagged"
@@ -939,6 +949,9 @@ class Gateway:
         m = self.metrics
         outcome, provider, model = record.outcome, record.provider, record.model
         m.requests.labels(record.route, provider, model, outcome).inc()
+        sli = sli_result(record.outcome, record.status)
+        if sli:
+            m.sli_requests.labels(record.route, sli).inc()
         if record.shadow_policy:
             agrees = "yes" if record.shadow_target == record.planned else "no"
             m.shadow_picks.labels(record.route, record.shadow_policy, agrees).inc()

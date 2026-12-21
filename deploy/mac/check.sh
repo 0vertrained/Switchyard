@@ -7,9 +7,9 @@
 #
 #   curl -fsSL https://github.com/0vertrained/Switchyard/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C ~/Switchyard && bash ~/Switchyard/deploy/mac/check.sh
 #
-# It looks at Docker and the stack, the gateway, Tailscale Serve, Ensemble's key, and the calls Ensemble has
-# made with it. If there are none, it offers to check from Ensemble's server, over Tailscale SSH, that the
-# server can reach this Mac.
+# It looks at Docker and the stack, the gateway, Tailscale Serve, Ensemble's key and the calls Ensemble has
+# made with it. If there are no calls, it offers to check from Ensemble's server, over Tailscale SSH, that
+# the server can reach this Mac. Last, it says whether any alert is firing (deploy/mac/alerts.sh).
 #
 # Options:
 #   --server NAME   Ensemble's server, as Tailscale names it (default: ensemble)
@@ -143,6 +143,14 @@ if [ "$calls" = no ] && [ "$fixes" -eq 0 ] && [ -n "$IP" ]; then
       ;;
   esac
 fi
+
+step "Alerts"
+bash "$HERE/alerts.sh" >/dev/null 2>&1
+case $? in
+  0) ok "No alerts firing. bash $HERE/alerts.sh shows where the objectives stand." ;;
+  1) fix "Alerts are firing: bash $HERE/alerts.sh says which, and what to do." ;;
+  *) fix "Prometheus could not be asked about alerts: see the stack's state above." ;;
+esac
 
 printf '\n'
 if [ "$fixes" -gt 0 ]; then

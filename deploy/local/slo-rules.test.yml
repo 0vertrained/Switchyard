@@ -1,0 +1,100 @@
+# What fires when, for slo-rules.yml. Series are per minute: '0+10x90' counts up by 10 a minute.
+rule_files: [slo-rules.yml]
+evaluation_interval: 1m
+
+tests:
+  # One request in eleven failing, at 11 a minute: the budget burns 18 times too fast.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="good"}'
+        values: '0+10x90'
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="bad"}'
+        values: '0+1x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AvailabilityBudgetBurningFast
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "9.091% of the last hour's requests failed: a month's error budget gone in two days at this rate."
+              what_to_do: See which provider fails in Grafana's Switchyard gateway dashboard, and whether every target of a route is down.
+
+  # The same failure rate in a quiet hour, 9 requests: nobody is paged for that.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="good"}'
+        values: '0+0.1x90'
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="bad"}'
+        values: '0+0.05x90'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AvailabilityBudgetBurningFast
+        exp_alerts: []
+
+  # Failures well within the budget: no alert, and the budget is still mostly there.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="good"}'
+        values: '0+1000x400'
+      - series: 'switchyard_sli_requests_total{route="ensemble",result="bad"}'
+        values: '0+1x400'
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: AvailabilityBudgetBurningFast
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: AvailabilityBudgetBurningSlowly
+        exp_alerts: []
+    promql_expr_test:
+      - expr: round(switchyard:availability_budget_left:30d, 0.01)
+        eval_time: 390m
+        exp_samples:
+          - value: 0.8
+
+  # Half of a route's requests going past its first target.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_requests_total{route="ensemble",provider="ollama-cloud",model="deepseek-v4.1-flash",outcome="ok"}'
+        values: '0+2x40'
+      - series: 'switchyard_fallbacks_total{route="ensemble"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: RouteFallingBack
+        exp_alerts:
+          - exp_labels: {severity: ticket, route: ensemble}
+            exp_annotations:
+              summary: "Over a fifth of route ensemble's requests in 30 minutes went past its first target."
+              what_to_do: Its first provider is failing; for ensemble, Claude Haiku's answers are coming from the Ollama backup instead.
+
+  # A key refused for its budget, a provider skipped, and the gateway gone.
+  - interval: 1m
+    input_series:
+      - series: 'switchyard_rejected_total{reason="budget"}'
+        values: '0 0 1 1 1 1'
+      - series: 'switchyard_circuit_open{provider="anthropic"}'
+        values: '1x15'
+      - series: 'up{job="switchyard-gateway",instance="gateway:8080"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KeyBudgetSpent
+        exp_alerts:
+          - exp_labels: {severity: ticket, reason: budget}
+            exp_annotations:
+              summary: A key has spent its daily budget, and its requests are refused until midnight UTC.
+              what_to_do: For Ensemble's key this stops Ensemble; `python - status` in keys.py shows its spend. For the eval key, evals.sh budget.
+      - eval_time: 12m
+        alertname: ProviderCircuitOpen
+        exp_alerts:
+          - exp_labels: {severity: ticket, provider: anthropic}
+            exp_annotations:
+              summary: "anthropic has failed often enough that the gateway has been skipping it for ten minutes."
+              what_to_do: Its routes are answering from their next target. Check the provider's status page and its key.
+      - eval_time: 3m
+        alertname: GatewayDown
+        exp_alerts:
+          - exp_labels: {severity: page, job: switchyard-gateway, instance: "gateway:8080"}
+            exp_annotations:
+              summary: The gateway is not answering Prometheus.
+              what_to_do: Run deploy/mac/check.sh, and `docker compose logs gateway`.

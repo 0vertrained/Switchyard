@@ -211,6 +211,11 @@ async def test_every_target_failing(env: Env) -> None:
     await env.flush()
     (record,) = env.store.requests.values()
     assert record.outcome == "error" and record.status == 502 and record.fallbacks == 1
+    await env.control("fake-a", mode="ok")
+    assert (await env.chat(key)).status_code == 200
+    metrics = (await env.client.get("/metrics")).text
+    assert 'switchyard_sli_requests_total{result="bad",route="default"} 1.0' in metrics
+    assert 'switchyard_sli_requests_total{result="good",route="default"} 1.0' in metrics
 
 
 async def test_timeouts(tmp_path) -> None:  # type: ignore[no-untyped-def]

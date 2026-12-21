@@ -1,4 +1,5 @@
-"""Writes the Grafana dashboard for the local stack: dashboards/switchyard-gateway.json.
+"""Writes the Grafana dashboards for the local stack: dashboards/switchyard-gateway.json, and
+dashboards/switchyard-slos.json for the objectives and alerts (docs/slos.md).
 
     uv run python deploy/local/grafana/dashboard.py
 
@@ -265,24 +266,133 @@ panels = [
         64,
     ),
 ]
-for number, panel in enumerate(panels, start=1):
-    panel["id"] = number
 
-dashboard = {
-    "uid": "switchyard-gateway",
-    "title": "Switchyard gateway",
-    "tags": ["switchyard"],
-    "timezone": "browser",
-    "schemaVersion": 39,
-    "version": 2,
-    "refresh": "10s",
-    "time": {"from": "now-30m", "to": "now"},
-    "editable": True,
-    "panels": panels,
-    "templating": {"list": []},
-    "annotations": {"list": []},
-}
 
-out = Path(__file__).parent / "dashboards" / "switchyard-gateway.json"
-out.write_text(json.dumps(dashboard, indent=2) + "\n")
-print(f"wrote {out} with {len(panels)} panels")
+def table(title: str, expr: str, x: int, y: int, w: int = 24, h: int = 6) -> dict[str, Any]:
+    return {
+        "type": "table",
+        "title": title,
+        "datasource": DS,
+        "gridPos": {"x": x, "y": y, "w": w, "h": h},
+        "fieldConfig": {"defaults": {}, "overrides": []},
+        "options": {"showHeader": True},
+        "transformations": [
+            {
+                "id": "organize",
+                "options": {"excludeByName": {"Time": True, "Value": True, "__name__": True}},
+            }
+        ],
+        "targets": [
+            {"datasource": DS, "expr": expr, "refId": "A", "instant": True, "format": "table"}
+        ],
+    }
+
+
+def write(uid: str, title: str, panels: list[dict[str, Any]], since: str, version: int) -> None:
+    for number, panel in enumerate(panels, start=1):
+        panel["id"] = number
+    dashboard = {
+        "uid": uid,
+        "title": title,
+        "tags": ["switchyard"],
+        "timezone": "browser",
+        "schemaVersion": 39,
+        "version": version,
+        "refresh": "10s" if since == "now-30m" else "1m",
+        "time": {"from": since, "to": "now"},
+        "editable": True,
+        "panels": panels,
+        "templating": {"list": []},
+        "annotations": {"list": []},
+    }
+    out = Path(__file__).parent / "dashboards" / f"{uid}.json"
+    out.write_text(json.dumps(dashboard, indent=2) + "\n")
+    print(f"wrote {out} with {len(panels)} panels")
+
+
+write("switchyard-gateway", "Switchyard gateway", panels, "now-30m", 2)
+
+# The objectives, their budgets and what the alerts watch (deploy/local/slo-rules.yml).
+RED = {"color": "red", "value": None}
+budget_steps = [RED, {"color": "orange", "value": 0}, {"color": "green", "value": 0.25}]
+slos = [
+    row("Objectives over the last 30 days", 0),
+    stat(
+        "Requests answered (objective 99.5%)",
+        "1 - switchyard:sli_bad:ratio_rate30d",
+        "percentunit",
+        0,
+        1,
+        [RED, {"color": "green", "value": 0.995}],
+        3,
+    ),
+    stat(
+        "Availability budget left",
+        "switchyard:availability_budget_left:30d",
+        "percentunit",
+        6,
+        1,
+        budget_steps,
+        0,
+    ),
+    stat(
+        "Answers under 50 ms overhead (objective 99%)",
+        "1 - switchyard:overhead_slow:ratio_rate30d",
+        "percentunit",
+        12,
+        1,
+        [RED, {"color": "green", "value": 0.99}],
+        3,
+    ),
+    stat(
+        "Overhead budget left",
+        "switchyard:overhead_budget_left:30d",
+        "percentunit",
+        18,
+        1,
+        budget_steps,
+        0,
+    ),
+    row("How fast the availability budget is going (1: spent in exactly 30 days)", 5),
+    timeseries(
+        "Burn rate",
+        [
+            ("switchyard:sli_bad:ratio_rate1h / 0.005", "last hour (pages over 14.4)"),
+            ("switchyard:sli_bad:ratio_rate6h / 0.005", "last 6 hours (ticket over 6)"),
+        ],
+        "short",
+        0,
+        6,
+    ),
+    timeseries(
+        "Requests counted for the objective",
+        [("sum by (result) (rate(switchyard_sli_requests_total[5m]))", "{{result}}")],
+        "reqps",
+        12,
+        6,
+        stack=True,
+    ),
+    row("What the alerts watch", 14),
+    timeseries(
+        "Share of each route's requests past its first target (alert over 20%)",
+        [
+            (
+                "sum by (route) (rate(switchyard_fallbacks_total[30m])) "
+                "/ sum by (route) (rate(switchyard_requests_total[30m]))",
+                "{{route}}",
+            )
+        ],
+        "percentunit",
+        0,
+        15,
+    ),
+    timeseries(
+        "Providers being skipped (circuit open)",
+        [("max by (provider) (switchyard_circuit_open)", "{{provider}}")],
+        "short",
+        12,
+        15,
+    ),
+    table("Alerts firing now", 'ALERTS{alertstate="firing"}', 0, 23),
+]
+write("switchyard-slos", "Switchyard objectives", slos, "now-7d", 1)

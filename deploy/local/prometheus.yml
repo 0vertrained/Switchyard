@@ -2,6 +2,9 @@ global:
   scrape_interval: 5s
   evaluation_interval: 15s
 
+# The objectives and alerts (docs/slos.md).
+rule_files: [/etc/prometheus/slo-rules.yml]
+
 scrape_configs:
   - job_name: switchyard-gateway
     metrics_path: /metrics

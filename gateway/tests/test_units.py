@@ -21,7 +21,7 @@ from switchyard_gateway.pricing import PriceBook
 from switchyard_gateway.records import Usage
 from switchyard_gateway.redact import redact_messages, redact_text
 from switchyard_gateway.routing import UnknownModel, is_allowed, resolve, visible_models
-from switchyard_gateway.service import task_tag
+from switchyard_gateway.service import sli_result, task_tag
 from switchyard_gateway.store import MemoryStore, StoreUnavailable
 from switchyard_gateway.tokens import estimate_tokens
 
@@ -381,3 +381,11 @@ def test_an_openai_style_provider_caps_answers_that_name_no_limit() -> None:
     plain = ProviderConfig.model_validate({"kind": "openai", "base_url": "http://a/v1"})
     body = build_provider("a", plain)._request_body({"messages": messages}, "m", stream=False)  # type: ignore[attr-defined]
     assert "max_tokens" not in body, "no cap unless one is set"
+
+
+def test_the_availability_objective_counts_only_the_gateways_own_failures() -> None:
+    assert sli_result("ok", 200) == "good"
+    assert sli_result("error", 502) == "bad" and sli_result("error", 504) == "bad"
+    assert sli_result("stream_error", 200) == "bad", "a stream cut short failed the caller"
+    assert sli_result("error", 400) == "", "the client's own bad request"
+    assert sli_result("client_cancelled", 499) == "", "the client went away"
