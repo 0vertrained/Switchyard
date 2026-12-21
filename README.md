@@ -19,7 +19,8 @@ It was built in eight phases, all done, and ran in front of a real workload:
 The full account is in **[docs/results.md](docs/results.md)**.
 
 - **Reliable and light.**
-  - A provider outage under load failed over with no client errors.
+  - In failure drills of up to 100 requests a second, a provider outage failed over with no client
+    errors.
   - The ledger matched the providers' own counts to the request and the token, in every drill.
   - On GKE, one replica of half a vCPU added about 1 ms at p95, and carried about 100 requests a
     second before its own time neared 50 ms. Capacity grew with replicas.

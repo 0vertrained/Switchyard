@@ -9,8 +9,10 @@ tests code. This page puts the phases' results together. Each section links the 
 ## The short version
 
 - **The gateway is cheap to run and does what it says.**
-  - Under failure drills it failed over with no client errors, and its ledger matched the
-    providers' own counts to the request and the token.
+  - In the failure drills on Compose, up to 100 requests a second, it failed over with no client
+    errors. Its ledger matched the providers' own counts to the request and the token in every drill.
+  - Pushed past its capacity on GKE with a provider hanging, requests waited too long and ran out of
+    time on both targets: 915 of 5,363 failed.
   - On GKE, a replica of half a vCPU carried about 100 requests a second, adding about a millisecond
     at p95 at half that load, and capacity grew with replicas.
 - **On Ensemble's real prompts, the cheap model it was using was the wrong one.** Ollama Cloud's
@@ -31,7 +33,9 @@ tests code. This page puts the phases' results together. Each section links the 
 
 | | Result | Where |
 |---|---|---|
-| Provider outage at 50 requests a second | 2,000 requests, 0 client errors, traffic back on the recovered provider in half a second | [Phase 1](phase-1-results.md) |
+| Provider returning errors, 50 requests a second | 2,000 requests, 0 client errors; traffic went back to the recovered provider when its circuit's cooldown ran out, about 4 seconds later | [Phase 1](phase-1-results.md) |
+| Provider hanging, 30 requests a second | 900 requests, 0 client errors; traffic back on the recovered provider within half a second | [Phase 1](phase-1-results.md) |
+| Provider hanging, two replicas asked for 200 requests a second, past their capacity, on GKE | 915 of 5,363 requests failed: queued requests missed both targets' time budgets | [Phase 6](phase-6-results.md) |
 | The ledger against the providers' own counts | Exact, to the request and the token, in every drill on Compose and on GKE | Phases [1](phase-1-results.md) and [6](phase-6-results.md) |
 | Gateway overhead, one replica, 50 requests a second on GKE | 0.5 ms p50, 1.0 ms p95 | [Phase 6](phase-6-results.md) |
 | What one half-vCPU replica carries before its own time nears 50 ms | About 100 requests a second | [Phase 6](phase-6-results.md) |
