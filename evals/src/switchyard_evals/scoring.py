@@ -16,7 +16,9 @@ its result. The report puts beside it:
 
 All of it is over the prompts every model has a settled answer for, so the rows compare like
 with like. The recorded answers (what the route answered in production) cost nothing in the
-comparison; their cost is estimated from their length and the prompt's size, at their price.
+comparison: their cost is what the ledger recorded for the request each was sampled from, when it
+is given (evals.sh policies takes it from the warehouse), and otherwise estimated from the
+answer's length and the prompt's size, at their price, and marked as estimated.
 The samples keep no record of whether a request streamed or brought tools, so a policy sees
 neither when scored here.
 """
@@ -108,6 +110,29 @@ def score(
     return {"items": len(items), "route": route, "route_first": own, "rows": rows}
 
 
+def recorded_answer_costs(
+    items: list[Any],
+    known: dict[str, float],
+    counted: dict[str, dict[str, dict[str, Any]]],
+    features: dict[str, Features],
+    price: Any,
+) -> dict[str, float]:
+    """What each recorded answer cost: the ledger's figure where it is known, and otherwise an
+    estimate, the prompt as the other models counted it and the answer by its length."""
+    costs = {}
+    for item in items:
+        if item.id in known:
+            costs[item.id] = known[item.id]
+            continue
+        prompts = [m[item.id]["input_tokens"] for m in counted.values() if item.id in m]
+        tokens_in = statistics.median(prompts) if prompts else features[item.id].input_tokens
+        tokens_out = estimate_tokens(len(item.answer))
+        costs[item.id] = (
+            tokens_in * price.input_per_mtok + tokens_out * price.output_per_mtok
+        ) / 1_000_000
+    return costs
+
+
 def _recorded_model(suite_path: str, config: GatewayConfig) -> str | None:
     """The model a sampled suite's answers came from, as the config prices it, if one did."""
     if not suite_path.endswith(".jsonl"):
@@ -133,6 +158,7 @@ def score_comparison(
     policies: list[str] | None = None,
     recorded_as: str | None = None,
     disputes: str = "you",
+    recorded_costs: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     if route not in config.routes:
         raise ValueError(f"the config has no route {route!r}")
@@ -161,18 +187,12 @@ def score_comparison(
             model = recorded_as or _recorded_model(meta["suite_path"], config)
             if model is None or model not in config.pricing:
                 continue  # its cost cannot be worked out, so it cannot be compared
-            price = config.pricing[model]
-            costs = {}
-            for item in suite.items:
-                prompts = [m[item.id]["input_tokens"] for m in counted.values() if item.id in m]
-                tokens_in = (
-                    statistics.median(prompts) if prompts else features[item.id].input_tokens
-                )
-                tokens_out = estimate_tokens(len(item.answer))
-                costs[item.id] = (
-                    tokens_in * price.input_per_mtok + tokens_out * price.output_per_mtok
-                ) / 1_000_000
-            answers.append(Answers(model, row["settled"], costs, estimated=True))
+            known = recorded_costs or {}
+            costs = recorded_answer_costs(
+                suite.items, known, counted, features, config.pricing[model]
+            )
+            guessed = any(i not in known for i in row["settled"])
+            answers.append(Answers(model, row["settled"], costs, estimated=guessed))
         else:
             mine = counted.get(row["model"], {})
             costs = {i: float(r["cost_usd"] or 0.0) for i, r in mine.items()}
@@ -231,6 +251,9 @@ def report(result: dict[str, Any]) -> str:
     mix = ", ".join(f"{m.split('/', 1)[-1]} {k}" for m, k in best["picks"].items())
     lines.append(f"    cheapest passing answer per prompt: {mix}")
     if any(r["estimated"] for r in rows):
-        lines.append("\n* includes recorded answers, whose cost is estimated from their length.")
+        lines.append(
+            "\n* includes recorded answers whose cost is estimated from their length, not the"
+            " ledger's."
+        )
     lines += result.get("dispute_note", [])
     return "\n".join(lines)

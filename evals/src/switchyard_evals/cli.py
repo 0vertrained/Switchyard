@@ -293,6 +293,14 @@ def _score_policies(args: argparse.Namespace) -> int:
         return 1
     try:
         config = load_config(Path(args.config))
+        costs = None
+        if args.recorded_costs:
+            # JSON lines of request_id and cost_usd, such as warehouse.sh sql --jsonl prints.
+            lines = Path(args.recorded_costs).read_text().splitlines()
+            rows = [json.loads(line) for line in lines if line.strip()]
+            costs = {
+                r["request_id"]: float(r["cost_usd"]) for r in rows if r.get("cost_usd") is not None
+            }
         result = scoring.score_comparison(
             activities.results_root(),
             args.run_id,
@@ -301,8 +309,9 @@ def _score_policies(args: argparse.Namespace) -> int:
             policies=args.policy,
             recorded_as=args.recorded_as,
             disputes=args.disputes,
+            recorded_costs=costs,
         )
-    except (OSError, ValueError) as err:
+    except (OSError, ValueError, KeyError) as err:
         print(f"Cannot score: {err}", file=sys.stderr)
         return 1
     print(scoring.report(result))
@@ -429,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
     pol.add_argument("--policy", action="append", help="a policy to score; by default every one")
     pol.add_argument("--recorded-as", help="the model the suite's recorded answers came from")
     pol.add_argument("--disputes", choices=DISPUTE_RULES, default="you", help=DISPUTES_HELP)
+    pol.add_argument(
+        "--recorded-costs", help="JSON lines of request_id and cost_usd: what each request cost"
+    )
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")

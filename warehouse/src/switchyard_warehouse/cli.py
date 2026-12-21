@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from datetime import UTC, date, timedelta
@@ -164,6 +165,11 @@ def cmd_sql(args: argparse.Namespace) -> int:
         names, rows = warehouse.query_named(args.query)
     finally:
         warehouse.close()
+    if args.jsonl:
+        # One JSON object a row, for other tools to read: dates and times as ISO text.
+        for row in rows:
+            print(json.dumps(dict(zip(names, row, strict=True)), default=str))
+        return 0
     print(_table(names, rows) if names else "Done.")
     return 0
 
@@ -250,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("report", help="a short summary").set_defaults(run=cmd_report)
     sql = commands.add_parser("sql", help="run a query and print what it returns")
     sql.add_argument("query", help="the query, such as SELECT * FROM switchyard_marts.sessions")
+    sql.add_argument("--jsonl", action="store_true", help="one JSON object a row, not a table")
     sql.set_defaults(run=cmd_sql)
     # Options this command does not know go on to dbt, such as --select daily_spend+.
     args, rest = parser.parse_known_args(argv)

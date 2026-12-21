@@ -103,3 +103,21 @@ def test_the_recorded_answers_model_is_found_by_its_price(tmp_path) -> None:
     assert scoring._recorded_model(str(suite), CONFIG) == "p/cheap"
     suite.write_text(json.dumps({"id": "a", "model": "nothing-priced"}) + "\n")
     assert scoring._recorded_model(str(suite), CONFIG) is None
+
+
+def test_recorded_answers_cost_what_the_ledger_says_or_an_estimate() -> None:
+    from switchyard_evals.suites import Item
+
+    items = [
+        Item("a", [{"role": "user", "content": "x"}], answer="y" * 400),
+        Item("b", [], answer="z" * 4000),
+    ]
+    counted = {"p/mid": {"a": {"input_tokens": 1000}, "b": {"input_tokens": 3000}}}
+    feats = {"a": Features("", 1, False, False), "b": Features("", 1, False, False)}
+    costs = scoring.recorded_answer_costs(
+        items, {"a": 0.0123}, counted, feats, CONFIG.pricing["p/cheap"]
+    )
+    assert costs["a"] == 0.0123, "the ledger's figure where it has one"
+    # b: 3,000 tokens in, as the other model counted the prompt, and 4,000 characters out, about
+    # 1,000 tokens, at $1 a million each.
+    assert costs["b"] == pytest.approx((3000 + 1000) / 1_000_000)

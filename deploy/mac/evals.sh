@@ -342,9 +342,21 @@ case "$ACTION" in
   policies)
     [ -n "$SUITE" ] || { echo "Name a comparison's run, such as ensemble-20261220-20261221-100000-ab12." >&2; exit 2; }
     config="$(env_get SWITCHYARD_CONFIG)"
+    costs=()
+    # What each recorded answer cost, from the ledger by way of the warehouse, when there is one.
+    if [ -f data/warehouse/switchyard.duckdb ]; then
+      echo "Loading the newest request logs into the warehouse, for what each recorded answer cost."
+      if bash "$HERE/warehouse.sh" load >/dev/null 2>&1 &&
+        bash "$HERE/warehouse.sh" sql --jsonl "SELECT request_id, max(cost_usd) AS cost_usd FROM switchyard_raw.requests GROUP BY request_id" \
+          > data/evals/recorded-costs.jsonl 2>/dev/null; then
+        costs=(--recorded-costs /data/evals/recorded-costs.jsonl)
+      else
+        echo "The warehouse could not say; recorded answers' costs are estimated instead." >&2
+      fi
+    fi
     compose build --quiet evals
     compose run --rm --no-deps -T evals switchyard-evals score-policies "$SUITE" \
-      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES"
+      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES" ${costs[@]+"${costs[@]}"}
     ;;
 
   agreement)

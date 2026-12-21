@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import date, datetime
 from decimal import Decimal
@@ -209,6 +210,17 @@ def test_report_prints(built, capsys, monkeypatch):
     assert cli.main(["report"]) == 0
     out = capsys.readouterr().out
     assert "Spend by day" in out and "2026-12-18" in out and "ensemble.coder" in out
+
+
+def test_sql_prints_json_lines_for_other_tools(built, capsys, monkeypatch):
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_DUCKDB", str(built))
+    query = (
+        "SELECT request_id, cost_usd, day FROM switchyard_marts.fct_requests ORDER BY request_id"
+    )
+    assert cli.main(["sql", "--jsonl", query]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    first = json.loads(lines[0])
+    assert first == {"request_id": "req-001", "cost_usd": 0.006, "day": "2026-12-18"}
 
 
 def test_reconcile_finds_the_days_that_differ():
