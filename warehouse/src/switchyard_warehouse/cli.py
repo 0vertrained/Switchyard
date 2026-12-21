@@ -28,7 +28,8 @@ import asyncio
 import json
 import os
 import sys
-from datetime import UTC, date, timedelta
+import time
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .load import BigQueryWarehouse, DuckDBWarehouse, Warehouse, load_all
@@ -116,7 +117,24 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    return cmd_load(args) or cmd_build(args)
+    if not args.every:
+        return cmd_load(args) or cmd_build(args)
+    # On a schedule: a failed run is reported and the next one tried; only a stop ends it.
+    done = 0
+    while True:
+        started = datetime.now(UTC)
+        try:
+            status = cmd_load(args) or cmd_build(args)
+        except (Exception, SystemExit) as exc:
+            status = 1
+            print(f"{started:%Y-%m-%d %H:%M} UTC: the run failed: {exc}", flush=True)
+        took = (datetime.now(UTC) - started).total_seconds()
+        word = "done" if status == 0 else "failed"
+        print(f"{started:%Y-%m-%d %H:%M} UTC: {word} in {took:.0f} s", flush=True)
+        done += 1
+        if args.times and done >= args.times:
+            return status
+        time.sleep(max(0.0, args.every - took))
 
 
 def cmd_reconcile(_: argparse.Namespace) -> int:
@@ -249,7 +267,12 @@ def main(argv: list[str] | None = None) -> int:
             "--dbt-command", default="build", help="the dbt command to run (default: build)"
         )
         command.epilog = "Other options are passed on to dbt, such as --select daily_spend+."
-        command.set_defaults(run=run, passes_to_dbt=True)
+        command.set_defaults(run=run, passes_to_dbt=True, every=0.0, times=0)
+        if name == "run":
+            command.add_argument(
+                "--every", type=float, default=0.0, help="run again every this many seconds"
+            )
+            command.add_argument("--times", type=int, default=0, help="with --every, stop after")
     commands.add_parser("reconcile", help="check against the ledger").set_defaults(
         run=cmd_reconcile
     )

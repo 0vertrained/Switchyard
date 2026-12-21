@@ -8,7 +8,7 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phases 1, 2 and 3 of 8 are done, and 4, 5, 6 and 7 are under way.** The gateway runs,
+**Status: Phases 1, 2, 3 and 7 of 8 are done, and 4, 5 and 6 are under way.** The gateway runs,
 fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
 a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
 its model calls through it, each one tagged with the agent role and run it is for.
@@ -22,8 +22,8 @@ its model calls through it, each one tagged with the agent role and run it is fo
   On Ensemble's own prompts, Claude Haiku 5.5 passed 91% and Ollama Cloud's Gemma 4 31B, Ensemble's
   default, 45%, so Ensemble's route now tries Haiku first ([results](docs/phase-3-results.md)).
 - **Phase 4, the warehouse,** loads the request logs, eval results and hand grades, models them with
-  dbt and checks them against the ledger. It runs on DuckDB; BigQuery is written but waits on a
-  project.
+  dbt and checks them against the ledger, every hour. It runs on DuckDB; BigQuery is written and
+  waits on a project.
 - **Phase 5, the router,** runs policies in shadow and as guarded canaries. The learned policy is
   next.
 - **Phase 6** has its objectives, error budgets and alerts running on the local stack. Terraform
@@ -204,10 +204,10 @@ docs/                 architecture decisions, local stack guide, results
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
 | 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Done ([results](docs/phase-3-results.md)) |
-| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
+| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Done on DuckDB, loaded hourly (ADR 0009); BigQuery written, first load with the cloud project |
 | 5 | Learned router with shadow mode and canary rollout | In progress: shadow and canaries built (ADR 0011) |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | In progress: SLOs, budgets and alerts locally (ADR 0012); GKE waits on a project |
-| 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Built and tried; not kept running |
+| 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Done: built, measured and retired ([findings](docs/home-gpu.md)) |
 | 8 | Write-up: cost and quality results | Planned |
 
 ## Development

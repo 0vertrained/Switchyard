@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -177,7 +178,13 @@ def _check_name(name: str) -> str:
 class DuckDBWarehouse:
     """The warehouse in one DuckDB file, for this machine."""
 
-    def __init__(self, path: Path, dataset: str = "switchyard", read_only: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        dataset: str = "switchyard",
+        read_only: bool = False,
+        wait_seconds: float = 180.0,
+    ) -> None:
         import duckdb
 
         if read_only and not path.exists():
@@ -186,7 +193,20 @@ class DuckDBWarehouse:
         self.path = path
         self.dataset = _check_name(dataset)
         self.raw = f"{self.dataset}_raw"
-        self.conn = duckdb.connect(str(path), read_only=read_only)
+        # One process at a time may have the file open. Another one, such as the hourly load,
+        # holds it for a minute or so: wait for it rather than fail.
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                self.conn = duckdb.connect(str(path), read_only=read_only)
+                break
+            except duckdb.IOException as exc:
+                if "lock" not in str(exc).lower() or time.monotonic() > deadline:
+                    raise SystemExit(
+                        f"The warehouse at {path} is in use by another process; try again "
+                        "once it is done (the hourly load takes a minute or two)."
+                    ) from exc
+                time.sleep(1.0)
 
     def _table(self, table: Table) -> str:
         return f'"{self.raw}"."{_check_name(table.name)}"'

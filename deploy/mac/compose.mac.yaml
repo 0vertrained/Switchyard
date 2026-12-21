@@ -39,3 +39,7 @@ services:
 
   temporal:
     ports: !override ["127.0.0.1:${SWITCHYARD_TEMPORAL_UI_PORT:-8233}:8233"]
+
+  # Started by warehouse.sh schedule; comes back after a restart until warehouse.sh unschedule.
+  warehouse-scheduler:
+    restart: unless-stopped

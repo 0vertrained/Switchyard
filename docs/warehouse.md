@@ -27,6 +27,17 @@ The loader reads the gateway's request logs (the `request-logs` volume) and `dat
 read-only, so the warehouse never changes what it reads. Anywhere else, `make warehouse` does the same
 against the Compose stack.
 
+To keep it current without asking, load and build it every hour, in the stack:
+
+```bash
+bash ~/Switchyard/deploy/mac/warehouse.sh schedule     # and unschedule to stop
+```
+
+The `warehouse-scheduler` service runs `switchyard-warehouse run --every 3600`, comes back when the stack
+restarts, and logs one line a run (`docker compose logs warehouse-scheduler`). A run that fails is
+reported and the next one tried. DuckDB lets one process at a time have the file open, so a `sql` or
+`report` that comes during a run waits for it, for up to three minutes, rather than failing.
+
 ## What is in it
 
 Three layers, named for the dataset they live in:
@@ -141,5 +152,3 @@ and the request table is partitioned by day. The first time, check that `reconci
 ## Still to come in this phase
 
 - The first load into a real BigQuery project, once there is one.
-- Loading on a schedule rather than when asked.
-- Looker Studio or Grafana over the marts.

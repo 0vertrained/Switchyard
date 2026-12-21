@@ -157,3 +157,69 @@ def test_a_newer_loader_adds_its_columns_to_older_tables(folders):
     assert w.query('SELECT request_id, batch_id FROM "switchyard_raw".requests') == [
         ("req-001", "")
     ]
+
+
+def test_a_reader_waits_for_another_process_to_let_the_file_go(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    path = tmp_path / "w.duckdb"
+    DuckDBWarehouse(path).close()
+    # Another process holds the file for two seconds, as the hourly load would.
+    holder = subprocess.Popen(  # noqa: S603 - this Python, fixed arguments
+        [
+            sys.executable,
+            "-c",
+            f"import duckdb, time; c = duckdb.connect({str(path)!r}); "
+            "print('held', flush=True); time.sleep(2); c.close()",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout.readline().strip() == "held"
+    started = time.monotonic()
+    w = DuckDBWarehouse(path, read_only=True, wait_seconds=30)
+    waited = time.monotonic() - started
+    w.close()
+    holder.wait()
+    assert 1.0 < waited < 15, "it waited for the other process, then opened the file"
+
+
+def test_a_reader_gives_up_with_a_reason_when_the_file_stays_held(tmp_path):
+    import subprocess
+    import sys
+
+    path = tmp_path / "w.duckdb"
+    DuckDBWarehouse(path).close()
+    holder = subprocess.Popen(  # noqa: S603 - this Python, fixed arguments
+        [
+            sys.executable,
+            "-c",
+            f"import duckdb, time; c = duckdb.connect({str(path)!r}); "
+            "print('held', flush=True); time.sleep(10)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        with pytest.raises(SystemExit, match="in use by another process"):
+            DuckDBWarehouse(path, read_only=True, wait_seconds=1)
+    finally:
+        holder.kill()
+
+
+def test_run_on_a_schedule_runs_again_and_says_how_each_went(folders, monkeypatch, capsys):
+    from switchyard_warehouse import cli
+
+    logs, evals, db = folders
+    write_log(logs, [request(1)], "a")
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_TARGET", "duckdb")
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_DUCKDB", str(db))
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_LOGS", str(logs))
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_EVALS", str(evals))
+    monkeypatch.setenv("SWITCHYARD_WAREHOUSE_DATASET", "switchyard")
+    assert cli.main(["run", "--every", "0.01", "--times", "2"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("UTC: done in") == 2

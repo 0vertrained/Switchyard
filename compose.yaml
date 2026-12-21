@@ -147,7 +147,7 @@ services:
   # The warehouse: the request logs and eval results, loaded and modelled with dbt. It runs when
   # asked (docker compose --profile warehouse run --rm warehouse), reads the logs and results
   # without changing them, and keeps its DuckDB file in data/warehouse. See docs/warehouse.md.
-  warehouse:
+  warehouse: &warehouse
     profiles: [warehouse]
     build:
       context: ./warehouse
@@ -166,6 +166,11 @@ services:
       - request-logs:/data/request-logs:ro
       - ./data/evals:/data/evals:ro
       - ./data/warehouse:/data/warehouse
+
+  # The same, loading what is new and building the models every hour (warehouse.sh schedule).
+  warehouse-scheduler:
+    <<: *warehouse
+    command: ["run", "--every", "3600"]
 
 volumes:
   postgres-data:
