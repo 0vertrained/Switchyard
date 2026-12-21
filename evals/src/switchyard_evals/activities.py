@@ -47,6 +47,7 @@ RECORDED = "recorded"
 # gateway (its Anthropic providers' max_output_tokens). An answer cut shorter would be graded
 # as worse than it is, and a model that thinks first could run out before answering at all.
 ANSWER_MAX_TOKENS = 32_000
+TOOL_CALLS_ONLY = "replied only by asking to call tools"
 # Each batch's body stays well under the gateway's limit, 32 MB by default.
 BATCH_BYTES = 12_000_000
 BATCH_REQUESTS = 2_000
@@ -160,6 +161,24 @@ async def answer_item(call: ItemCall) -> Answered:
         record = {"ok": False, "error": str(err), "cost_usd": 0.0}
         _write(path, record)
         return Answered(call.item_id, call.model, False, 0.0, str(err))
+    if not reply.text.strip() and reply.tool_calls:
+        # An agent's next step, not an answer: a reply that only asks to call tools needs the
+        # tools run and the conversation carried on, which a single reply cannot show. It is
+        # counted apart, as the samples leave out production replies that were only tool calls,
+        # rather than graded as an empty answer.
+        error = f"{TOOL_CALLS_ONLY} ({', '.join(reply.tool_calls)})"
+        _write(
+            path,
+            {
+                "ok": False,
+                "error": error,
+                "cost_usd": reply.cost_usd,
+                "input_tokens": reply.input_tokens,
+                "output_tokens": reply.output_tokens,
+                "latency_ms": reply.latency_ms,
+            },
+        )
+        return Answered(call.item_id, call.model, False, reply.cost_usd, error)
     _write(
         path,
         {

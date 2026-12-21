@@ -131,6 +131,8 @@ class FakeModels:
         n = int(content.split()[2])
         if model == "silent":  # answers, with nothing: as a model that thinks past its limit
             return Reply("", 20, 4096, self.cost, 12.0, "fake", model)
+        if model == "agent":  # asks to read a file first, as an agent would
+            return Reply("", 20, 30, self.cost, 1.0, "fake", model, ("read_file",))
         text = str(2 * n) if model.startswith("right") else "I am not sure"
         return Reply(text, 20, 3, self.cost, 12.0, "fake", model)
 
@@ -544,3 +546,17 @@ async def test_an_empty_answer_is_judged_not_dropped(env, suite, results, monkey
     assert len(silent["settled"]) == 6 and silent["score"] == 0.25 and silent["pass"] == 0.0
     judged = [m for sent in models.sent.values() for _, m in sent]
     assert any("## The answer to grade\n(empty)" in m[-1]["content"] for m in judged)
+
+
+async def test_a_reply_that_only_asks_for_tools_is_counted_apart(
+    env, suite, results, monkeypatch
+) -> None:
+    models = FakeModels(Counter())
+    use(models, monkeypatch)
+    spec = RunSpec("tools", str(suite), ["agent"], grader="none", cap_usd=5.0)
+    summary = await run(env, spec, f"q-{uuid.uuid4()}")
+
+    (entry,) = summary["models"]
+    assert entry["answered"] == 0 and entry["failed"] == 6
+    assert entry["first_error"] == f"{activities.TOOL_CALLS_ONLY} (read_file)"
+    assert entry["cost_usd"] == pytest.approx(0.006), "what the replies cost is still counted"

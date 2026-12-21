@@ -24,6 +24,8 @@ class Reply:
     latency_ms: float
     provider: str
     model: str
+    # The tools the reply asked to call, by name, when it called any.
+    tool_calls: tuple[str, ...] = ()
 
 
 class ModelError(Exception):
@@ -133,15 +135,22 @@ class Gateway:
         _check(response)
         data = response.json()
         choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
         usage = data.get("usage") or {}
+        calls = message.get("tool_calls") or []
         return Reply(
-            text=str((choice.get("message") or {}).get("content") or ""),
+            text=str(message.get("content") or ""),
             input_tokens=int(usage.get("prompt_tokens") or 0),
             output_tokens=int(usage.get("completion_tokens") or 0),
             cost_usd=float(response.headers.get("X-Switchyard-Cost-Usd") or 0.0),
             latency_ms=latency_ms,
             provider=response.headers.get("X-Switchyard-Provider", ""),
             model=response.headers.get("X-Switchyard-Model", model),
+            tool_calls=tuple(
+                str((c.get("function") or {}).get("name") or "?")
+                for c in calls
+                if isinstance(c, dict)
+            ),
         )
 
     async def submit_batch(

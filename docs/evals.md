@@ -199,6 +199,10 @@ cost; what judging them cost; and its median latency.
   each call to 35 minutes. Until December 20, 2026 answers were held to 4,096 tokens, a judgment's
   length: models that think first ran out before answering, so comparisons made before then grade
   them on cut-off answers.
+- A reply that only asks to call tools (an agent's next step, such as reading a file first) is
+  not an answer a single reply can show: it is counted apart, as failed with that reason, as the
+  samples leave out production replies that were only tool calls. An answer that came back empty
+  is judged as the nothing it is.
 - Answers are asked two at a time across all the models (`--concurrency`), since Ollama Cloud's plans
   allow three requests at once and Ensemble may be using one. Ensemble's prompts are long (about 13,000
   tokens in and 4,400 out on average), so three models on 142 prompts take a few hours.
