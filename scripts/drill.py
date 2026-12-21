@@ -9,6 +9,14 @@ It checks the three things Phase 1 promised:
 It also reports latency and the gateway's own overhead from its Prometheus histogram.
 It assumes it is the only traffic on the stack while it runs, and it resets the fake
 providers' counters at the start. Exit status is 0 only if every check passes.
+
+With several gateway replicas behind one address, as on Kubernetes, pass --replicas with a
+name that resolves to each of them (a headless Service): the drill then reads every
+replica's metrics and flushes every replica's ledger, not just whichever one answers. With
+--spread as well, it sends each request to the next replica in turn, as a load balancer
+that balances requests would. Without it, requests go to --gateway, and a Kubernetes
+Service balances connections, not requests, so a client that keeps its connections open
+can load some replicas far more than others. The report says how many each one served.
 """
 
 from __future__ import annotations
@@ -17,6 +25,7 @@ import argparse
 import asyncio
 import json
 import random
+import socket
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -76,15 +85,27 @@ def percentile(values: list[float], q: float) -> float:
     return ordered[index]
 
 
+def counter_total(metrics_text: str, name: str) -> float:
+    """The sum of every series of one Prometheus counter."""
+    prefix = f"{name}{{"
+    return sum(
+        float(line.rsplit(" ", 1)[1])
+        for line in metrics_text.splitlines()
+        if line.startswith(prefix) or line.startswith(f"{name} ")
+    )
+
+
 def histogram(metrics_text: str, name: str) -> dict[float, float]:
-    """Cumulative bucket counts of one unlabelled Prometheus histogram."""
+    """Cumulative bucket counts of one unlabelled Prometheus histogram, summed over every
+    scrape in the text (one per gateway replica)."""
     buckets: dict[float, float] = {}
     prefix = f"{name}_bucket{{"
     for line in metrics_text.splitlines():
         if line.startswith(prefix):
             labels, value = line[len(prefix) :].rsplit("} ", 1)
             le = labels.split('le="', 1)[1].split('"', 1)[0]
-            buckets[float("inf") if le == "+Inf" else float(le)] = float(value)
+            bound = float("inf") if le == "+Inf" else float(le)
+            buckets[bound] = buckets.get(bound, 0.0) + float(value)
     return buckets
 
 
@@ -106,6 +127,29 @@ def histogram_quantile(q: float, before: dict[float, float], after: dict[float, 
             return lower_bound + (bound - lower_bound) * fraction
         lower_bound, lower_count = bound, count
     return lower_bound
+
+
+async def replica_urls(gateway: str, replicas: str | None) -> list[str]:
+    """Each gateway replica's own address, from a name that resolves to all of them.
+    Without one, the gateway's address stands for its only replica."""
+    if not replicas:
+        return [gateway]
+    host, _, port = replicas.rpartition(":")
+    found = await asyncio.get_running_loop().getaddrinfo(host, int(port), proto=socket.IPPROTO_TCP)
+    addresses = sorted({info[4][0] for info in found})
+    if not addresses:
+        raise SystemExit(f"{replicas} resolved to no gateway replicas")
+    return [f"http://[{a}]:{port}" if ":" in a else f"http://{a}:{port}" for a in addresses]
+
+
+async def scrape(client: httpx.AsyncClient, replicas: list[str]) -> list[str]:
+    """Every replica's metrics, in the order of the replicas."""
+    pages = []
+    for url in replicas:
+        response = await client.get(f"{url}/metrics")
+        response.raise_for_status()
+        pages.append(response.text)
+    return pages
 
 
 async def wait_ready(client: httpx.AsyncClient, gateway: str) -> None:
@@ -177,6 +221,12 @@ async def run(args: argparse.Namespace) -> Report:
     limits = httpx.Limits(max_connections=1000, max_keepalive_connections=200)
     async with httpx.AsyncClient(timeout=60, limits=limits) as client:
         await wait_ready(client, args.gateway)
+        replicas = await replica_urls(args.gateway, args.replicas)
+        report.numbers["replicas"] = len(replicas)
+        # Where requests go: in turn to each replica with --spread, otherwise to --gateway.
+        targets = replicas if args.spread else [args.gateway]
+        how = "spread over them in turn" if args.spread else f"sent to {args.gateway}"
+        print(f"Gateway replicas: {len(replicas)}, requests {how}")
         for fake in (args.fake_a, args.fake_b):
             await client.post(f"{fake}/control", json={"reset": True})
             await client.post(f"{fake}/usage/reset")
@@ -196,7 +246,9 @@ async def run(args: argparse.Namespace) -> Report:
 
         # 1. Rate limits ---------------------------------------------------------------
         print("\n1. Rate limit: 150 requests at once from a key limited to 60 per minute")
-        burst = await asyncio.gather(*(chat(client, args.gateway, limited_key) for _ in range(150)))
+        burst = await asyncio.gather(
+            *(chat(client, targets[i % len(targets)], limited_key) for i in range(150))
+        )
         statuses = [r.status for r in burst]
         ok, limited = statuses.count(200), statuses.count(429)
         other = len(statuses) - ok - limited
@@ -212,7 +264,7 @@ async def run(args: argparse.Namespace) -> Report:
             f"\n2. Outage: {args.rps} requests/s for {args.duration}s; fake-a goes "
             f"'{args.outage}' from {args.duration * 0.25:.0f}s to {args.duration * 0.65:.0f}s"
         )
-        metrics_before = (await client.get(f"{args.gateway}/metrics")).text
+        metrics_before = await scrape(client, replicas)
         tasks: list[asyncio.Task[Result]] = []
         outage_on = args.duration * 0.25
         outage_off = args.duration * 0.65
@@ -237,10 +289,11 @@ async def run(args: argparse.Namespace) -> Report:
                 phase = "after"
                 print(f"   t={elapsed:4.1f}s  fake-a is back")
             roll = random.random()  # noqa: S311
+            target = targets[sent % len(targets)]
             if roll < 0.05:
-                coro = chat(client, args.gateway, main_key, temperature=0, prompt=PROMPTS[0])
+                coro = chat(client, target, main_key, temperature=0, prompt=PROMPTS[0])
             else:
-                coro = chat(client, args.gateway, main_key, stream=roll < 0.30)
+                coro = chat(client, target, main_key, stream=roll < 0.30)
             tasks.append(asyncio.create_task(tracked(phase, coro)))
             sent += 1
             next_at = start + sent * interval
@@ -248,7 +301,7 @@ async def run(args: argparse.Namespace) -> Report:
         results = list(await asyncio.gather(*tasks))
         if phase == "during":
             await client.post(f"{args.fake_a}/control", json={"mode": "ok"})
-        metrics_after = (await client.get(f"{args.gateway}/metrics")).text
+        metrics_after = await scrape(client, replicas)
 
         failed = [r for r in results if r.status != 200 or r.error]
         by_window = {}
@@ -275,10 +328,17 @@ async def run(args: argparse.Namespace) -> Report:
                 f"max {by_window[name]['max_ms']}ms"
             )
         achieved = len(results) / args.duration
+        counted = "switchyard_requests_total"
+        served = [
+            round(counter_total(after, counted) - counter_total(before, counted))
+            for before, after in zip(metrics_before, metrics_after, strict=True)
+        ]
+        print(f"   requests answered by each replica: {served}")
         report.numbers["outage"] = {
             "requests": len(results),
             "achieved_rps": round(achieved, 1),
             "client_errors": len(failed),
+            "requests_by_replica": served,
             "windows": by_window,
         }
         examples = "; ".join(f"{r.status} {r.error[:80]}" for r in failed[:3])
@@ -296,8 +356,9 @@ async def run(args: argparse.Namespace) -> Report:
             f"after the outage: {by_window['after']['providers']}",
         )
 
-        overhead_before = histogram(metrics_before, "switchyard_gateway_overhead_seconds")
-        overhead_after = histogram(metrics_after, "switchyard_gateway_overhead_seconds")
+        name = "switchyard_gateway_overhead_seconds"
+        overhead_before = histogram("\n".join(metrics_before), name)
+        overhead_after = histogram("\n".join(metrics_after), name)
         p50 = histogram_quantile(0.50, overhead_before, overhead_after) * 1000
         p95 = histogram_quantile(0.95, overhead_before, overhead_after) * 1000
         report.numbers["gateway_overhead_ms"] = {"p50": round(p50, 2), "p95": round(p95, 2)}
@@ -309,8 +370,9 @@ async def run(args: argparse.Namespace) -> Report:
 
         # 3. Ledger against provider usage ---------------------------------------------
         print("\n3. Ledger: the gateway's records against what the providers served")
-        flush = await client.post(f"{args.gateway}/admin/flush", headers=admin)
-        flush.raise_for_status()
+        for url in replicas:
+            flush = await client.post(f"{url}/admin/flush", headers=admin)
+            flush.raise_for_status()
         summary = (
             await client.get(
                 f"{args.gateway}/admin/ledger/summary",
@@ -352,6 +414,17 @@ async def run(args: argparse.Namespace) -> Report:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--gateway", default="http://127.0.0.1:8080")
+    parser.add_argument(
+        "--replicas",
+        metavar="HOST:PORT",
+        help="a name resolving to every gateway replica, such as a headless Service, so each "
+        "one's metrics are read and ledger flushed (default: --gateway is the only replica)",
+    )
+    parser.add_argument(
+        "--spread",
+        action="store_true",
+        help="send requests to each replica in turn, rather than to --gateway",
+    )
     parser.add_argument("--admin-token", default="local-admin-token")
     parser.add_argument("--fake-a", default="http://127.0.0.1:9001")
     parser.add_argument("--fake-b", default="http://127.0.0.1:9002")
