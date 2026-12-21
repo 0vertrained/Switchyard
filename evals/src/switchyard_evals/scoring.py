@@ -149,6 +149,71 @@ def _recorded_model(suite_path: str, config: GatewayConfig) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
+@dataclass
+class Gathered:
+    """Every model's settled answers to one suite's prompts, from one comparison or several."""
+
+    suite: str
+    judges: list[str]
+    answers: list[Answers]
+    features: dict[str, Features]
+    dispute_note: list[str]
+
+
+def gather(
+    root: Path,
+    run_ids: list[str],
+    config: GatewayConfig,
+    *,
+    recorded_as: str | None = None,
+    disputes: str = "you",
+    recorded_costs: dict[str, float] | None = None,
+) -> Gathered:
+    """The settled answers and costs of every model in the comparisons named, which must all be
+    of the same suite: the recorded answers once, and each other model from its own run."""
+    answers: dict[str, Answers] = {}
+    suite_name, judges, notes = "", [], []
+    features: dict[str, Features] = {}
+    for run_id in run_ids:
+        compared = compare(root, run_id, disputes)
+        meta = json.loads((root / run_id / "compare.json").read_text())
+        if suite_name and meta["suite"] != suite_name:
+            raise ValueError(f"run {run_id} compares {meta['suite']}, not {suite_name}")
+        if judges and compared["judges"] != judges:
+            raise ValueError(f"run {run_id} was judged by others than the runs before it")
+        suite_name, judges = meta["suite"], compared["judges"]
+        suite = load_suite(meta["suite_path"])
+        features = features or {
+            i.id: features_of(i.task, i.messages, stream=False, tools=False) for i in suite.items
+        }
+        results = pq.read_table(root / run_id / "results.parquet").to_pylist()
+        counted: dict[str, dict[str, dict[str, Any]]] = {}
+        for r in results:
+            if r["status"] == "answered":
+                counted.setdefault(r["model"], {})[r["item_id"]] = r
+        notes += [n for n in rule_note(compared["rows"], disputes) if n not in notes]
+        for row in compared["rows"]:
+            if not row["settled"]:
+                continue
+            if row["model"] == "recorded":
+                model = recorded_as or _recorded_model(meta["suite_path"], config)
+                if model is None or model not in config.pricing or model in answers:
+                    continue  # its cost cannot be worked out, or it is in already
+                known = recorded_costs or {}
+                costs = recorded_answer_costs(
+                    suite.items, known, counted, features, config.pricing[model]
+                )
+                guessed = any(i not in known for i in row["settled"])
+                answers[model] = Answers(model, row["settled"], costs, estimated=guessed)
+            else:
+                mine = counted.get(row["model"], {})
+                costs = {i: float(r["cost_usd"] or 0.0) for i, r in mine.items()}
+                answers[row["model"]] = Answers(row["model"], row["settled"], costs)
+    if len(answers) < 2:
+        raise ValueError("fewer than two models have settled answers to compare")
+    return Gathered(suite_name, judges, list(answers.values()), features, notes)
+
+
 def score_comparison(
     root: Path,
     run_id: str,
@@ -160,52 +225,23 @@ def score_comparison(
     disputes: str = "you",
     recorded_costs: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    """run_id: one comparison, or several of the same suite, comma-separated."""
     if route not in config.routes:
         raise ValueError(f"the config has no route {route!r}")
     names = list(config.policies) if policies is None else policies
     unknown = [n for n in names if n not in config.policies]
     if unknown:
         raise ValueError(f"the config has no policy {unknown[0]!r}")
-    compared = compare(root, run_id, disputes)
-    meta = json.loads((root / run_id / "compare.json").read_text())
-    suite = load_suite(meta["suite_path"])
-    features = {
-        i.id: features_of(i.task, i.messages, stream=False, tools=False) for i in suite.items
-    }
-
-    results = pq.read_table(root / run_id / "results.parquet").to_pylist()
-    counted: dict[str, dict[str, dict[str, Any]]] = {}
-    for r in results:
-        if r["status"] == "answered":
-            counted.setdefault(r["model"], {})[r["item_id"]] = r
-
-    answers = []
-    for row in compared["rows"]:
-        if not row["settled"]:
-            continue
-        if row["model"] == "recorded":
-            model = recorded_as or _recorded_model(meta["suite_path"], config)
-            if model is None or model not in config.pricing:
-                continue  # its cost cannot be worked out, so it cannot be compared
-            known = recorded_costs or {}
-            costs = recorded_answer_costs(
-                suite.items, known, counted, features, config.pricing[model]
-            )
-            guessed = any(i not in known for i in row["settled"])
-            answers.append(Answers(model, row["settled"], costs, estimated=guessed))
-        else:
-            mine = counted.get(row["model"], {})
-            costs = {i: float(r["cost_usd"] or 0.0) for i, r in mine.items()}
-            answers.append(Answers(row["model"], row["settled"], costs))
-    if len(answers) < 2:
-        raise ValueError("fewer than two models have settled answers to compare")
-    result = score(answers, features, config, route, names)
-    result.update(
-        run_id=run_id,
-        suite=compared["suite"],
-        judges=compared["judges"],
-        dispute_note=rule_note(compared["rows"], disputes),
+    got = gather(
+        root,
+        [r for r in run_id.split(",") if r],
+        config,
+        recorded_as=recorded_as,
+        disputes=disputes,
+        recorded_costs=recorded_costs,
     )
+    result = score(got.answers, got.features, config, route, names)
+    result.update(run_id=run_id, suite=got.suite, judges=got.judges, dispute_note=got.dispute_note)
     return result
 
 

@@ -155,8 +155,32 @@ How the numbers are made:
 - **Picks outside the comparison:** a policy that picks a model the comparison did not grade is
   scored on the other prompts only, and the report says how many.
 
+## Learning a policy
+
+```bash
+bash ~/Switchyard/deploy/mac/evals.sh learn RUN[,RUN...] --disputes higher [--tolerance 0.05]
+```
+
+**How it picks:**
+- **It learns from comparisons:** one or more of the same suite, so a model graded later joins those
+  graded before. For each agent role (a request's task tag), it picks the cheapest model whose pass rate
+  on that role is within the tolerance of the best model's there.
+- **Small roles can't swing it.** A role's pass rates are pulled toward the model's rate over every role,
+  as strongly as four prompts would pull them, so a role seen three times cannot talk it into a model on
+  its own.
+- **Roles it has not seen,** and roles whose pick is the same as the rest's, go to a default picked the
+  same way over every prompt.
+
+**How it is checked:** each prompt in turn is left out, a policy is fitted to the others, and that
+policy's pick for the prompt left out is what counts. The report gives this beside the policy fitted to
+every prompt, which has seen the answers it is scored on and so reads better than new traffic would.
+It also gives each model alone and the best possible router.
+
+**What comes out:** the policy is written to `data/evals/learned-policy.yaml` as rules for the gateway,
+one per role whose pick is not the default, ready to run in shadow (above) and then as a canary.
+
 ## Still to come in this phase
 
-- A learned policy, trained on graded comparisons, scored offline, then run in shadow and as a canary.
+- Running a learned policy in shadow and as a canary, if one does better than the route's own models.
 - Grading samples of each canary arm's answers on a schedule, so quality joins errors, latency and cost
   among the guard's numbers.

@@ -283,24 +283,66 @@ DISPUTES_HELP = (
 )
 
 
+def _missing_comparisons(run_ids: str) -> str:
+    """The first of comma-separated comparison runs that does not exist, or ""."""
+    for run_id in (r for r in run_ids.split(",") if r):
+        if not (activities.run_dir(run_id) / "compare.json").exists():
+            return run_id
+    return ""
+
+
+def _read_costs(path: str | None) -> dict[str, float] | None:
+    """JSON lines of request_id and cost_usd, such as warehouse.sh sql --jsonl prints."""
+    if not path:
+        return None
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
+    return {r["request_id"]: float(r["cost_usd"]) for r in rows if r.get("cost_usd") is not None}
+
+
+def _learn_policy(args: argparse.Namespace) -> int:
+    from switchyard_gateway.config import load_config
+
+    from . import learn
+
+    missing = _missing_comparisons(args.run_id)
+    if missing:
+        print(f"No comparison {missing}: start one with compare-run.", file=sys.stderr)
+        return 1
+    try:
+        config = load_config(Path(args.config))
+        result = learn.learn_from(
+            activities.results_root(),
+            [r for r in args.run_id.split(",") if r],
+            config,
+            route=args.route,
+            name=args.name,
+            tolerance=args.tolerance,
+            models=[m for m in (args.models or "").split(",") if m] or None,
+            disputes=args.disputes,
+            recorded_costs=_read_costs(args.recorded_costs),
+        )
+    except (OSError, ValueError, KeyError) as err:
+        print(f"Cannot learn: {err}", file=sys.stderr)
+        return 1
+    print(learn.report(result))
+    if args.write:
+        Path(args.write).write_text(result["yaml"])
+        print(f"\nThe policy is in {args.write}.")
+    return 0
+
+
 def _score_policies(args: argparse.Namespace) -> int:
     from switchyard_gateway.config import load_config
 
     from . import scoring
 
-    if not (activities.run_dir(args.run_id) / "compare.json").exists():
-        print(f"No comparison {args.run_id}: start one with compare-run.", file=sys.stderr)
+    missing = _missing_comparisons(args.run_id)
+    if missing:
+        print(f"No comparison {missing}: start one with compare-run.", file=sys.stderr)
         return 1
     try:
         config = load_config(Path(args.config))
-        costs = None
-        if args.recorded_costs:
-            # JSON lines of request_id and cost_usd, such as warehouse.sh sql --jsonl prints.
-            lines = Path(args.recorded_costs).read_text().splitlines()
-            rows = [json.loads(line) for line in lines if line.strip()]
-            costs = {
-                r["request_id"]: float(r["cost_usd"]) for r in rows if r.get("cost_usd") is not None
-            }
+        costs = _read_costs(args.recorded_costs)
         result = scoring.score_comparison(
             activities.results_root(),
             args.run_id,
@@ -441,6 +483,21 @@ def main(argv: list[str] | None = None) -> int:
     pol.add_argument(
         "--recorded-costs", help="JSON lines of request_id and cost_usd: what each request cost"
     )
+    fit = commands.add_parser("learn-policy", help="fit a routing policy to graded comparisons")
+    fit.add_argument("run_id", help="comparisons of one suite, comma-separated")
+    fit.add_argument("--config", required=True, help="the gateway's routing config (YAML)")
+    fit.add_argument("--route", default="ensemble", help="the route the policy would serve")
+    fit.add_argument("--name", default="learned", help="the policy's name in the config")
+    fit.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.05,
+        help="how far below the best pass rate a cheaper model may be for a role (default 0.05)",
+    )
+    fit.add_argument("--models", help="the models it may pick from, comma-separated; default all")
+    fit.add_argument("--disputes", choices=DISPUTE_RULES, default="you", help=DISPUTES_HELP)
+    fit.add_argument("--recorded-costs", help="JSON lines of request_id and cost_usd")
+    fit.add_argument("--write", help="a file to write the policy to, as config YAML")
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
@@ -471,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
         return _compare(args.run_id, args.disputes)
     if args.command == "score-policies":
         return _score_policies(args)
+    if args.command == "learn-policy":
+        return _learn_policy(args)
     if args.command == "baseline":
         return _baseline(args.run_id)
     if args.command == "gate":

@@ -47,7 +47,12 @@
 # What the gateway's routing policies would have done on a comparison's prompts, scored on its
 # graded answers, beside each model alone and the best any router could do (docs/router.md):
 #
-#   bash ~/Switchyard/deploy/mac/evals.sh policies RUN [--route ensemble] [--disputes higher]
+#   bash ~/Switchyard/deploy/mac/evals.sh policies RUN[,RUN] [--route ensemble] [--disputes higher]
+#
+# A routing policy fitted to one or more comparisons of the same suite, checked on prompts it did not
+# learn from, and written to data/evals/learned-policy.yaml (docs/router.md):
+#
+#   bash ~/Switchyard/deploy/mac/evals.sh learn RUN[,RUN] [--tolerance 0.05] [--disputes higher]
 #
 # The eval engine's key may spend $5 a day. A batch is sent only if its worst case fits, so a
 # comparison judged in batches needs more for the day it runs, then the $5 again:
@@ -91,10 +96,11 @@ RUN=""
 CONCURRENCY="2"
 ROUTE="ensemble"
 DISPUTES="you"
+TOLERANCE="0.05"
 
 ACTION="run"
 case "${1:-}" in
-  samples | grade | judge | agreement | panel | compare | policies) ACTION="$1"; shift ;;
+  samples | grade | judge | agreement | panel | compare | policies | learn) ACTION="$1"; shift ;;
   budget)
     [ -f .env ] || { echo "Run deploy/mac/setup.sh first." >&2; exit 1; }
     said="$(docker compose -f compose.yaml -f deploy/mac/compose.mac.yaml exec -T gateway \
@@ -128,6 +134,7 @@ while [ $# -gt 0 ]; do
     --concurrency) CONCURRENCY="${2:?--concurrency needs a number}"; shift ;;
     --route) ROUTE="${2:?--route needs a route name}"; shift ;;
     --disputes) DISPUTES="${2:?--disputes needs you, higher or mean}"; shift ;;
+    --tolerance) TOLERANCE="${2:?--tolerance needs a share, such as 0.05}"; shift ;;
     --run-id) RUN="${2:?--run-id needs the run id of a comparison}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
@@ -137,7 +144,7 @@ while [ $# -gt 0 ]; do
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
     --batch) BATCH="--batch" ;;
-    -h | --help) sed -n '2,70p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,75p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -339,7 +346,7 @@ case "$ACTION" in
     compose exec -T evals switchyard-evals "$@"
     ;;
 
-  policies)
+  policies | learn)
     [ -n "$SUITE" ] || { echo "Name a comparison's run, such as ensemble-20261220-20261221-100000-ab12." >&2; exit 2; }
     config="$(env_get SWITCHYARD_CONFIG)"
     costs=()
@@ -355,8 +362,14 @@ case "$ACTION" in
       fi
     fi
     compose build --quiet evals
-    compose run --rm --no-deps -T evals switchyard-evals score-policies "$SUITE" \
-      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES" ${costs[@]+"${costs[@]}"}
+    if [ "$ACTION" = learn ]; then
+      compose run --rm --no-deps -T evals switchyard-evals learn-policy "$SUITE" \
+        --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES" \
+        --tolerance "$TOLERANCE" --write /data/evals/learned-policy.yaml ${costs[@]+"${costs[@]}"}
+    else
+      compose run --rm --no-deps -T evals switchyard-evals score-policies "$SUITE" \
+        --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES" ${costs[@]+"${costs[@]}"}
+    fi
     ;;
 
   agreement)
