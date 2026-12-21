@@ -9,6 +9,9 @@
 #   deploy/gke/deploy.sh [--project ID] status      what runs, and what it costs an hour
 #   deploy/gke/deploy.sh [--project ID] down        delete everything up created
 #
+# --yes answers yes to the questions up and down ask before they create or delete anything, for
+# a run whose plan someone has already read and agreed to (SWITCHYARD_GKE_YES=1 does the same).
+#
 # The project is --project or SWITCHYARD_GCP_PROJECT; the region SWITCHYARD_GCP_REGION
 # (us-central1). It needs docker with buildx, gcloud with gke-gcloud-auth-plugin, kubectl and
 # openssl. Terraform runs from its official image, so it needs no install. kubectl talks to this
@@ -25,6 +28,7 @@ RESULTS="$ROOT/docs/results/phase-6"
 TERRAFORM_IMAGE=hashicorp/terraform:1.17.3
 NAMESPACE=switchyard
 PROJECT=${SWITCHYARD_GCP_PROJECT:-}
+ASSUME_YES=${SWITCHYARD_GKE_YES:-}
 REGION=${SWITCHYARD_GCP_REGION:-us-central1}
 
 # Autopilot's list prices in us-central1, December 2026, for the estimates printed here. Check
@@ -60,6 +64,10 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 
 confirm() {
   local answer
+  if [[ -n $ASSUME_YES ]]; then
+    printf '%s [y/N] yes (--yes)\n' "$1"
+    return 0
+  fi
   read -r -p "$1 [y/N] " answer </dev/tty
   [[ $answer == y || $answer == yes ]]
 }
@@ -550,6 +558,7 @@ main() {
     case $1 in
       --project) PROJECT=${2:-}; shift 2 || die "--project needs an id" ;;
       --project=*) PROJECT=${1#*=}; shift ;;
+      --yes) ASSUME_YES=1; shift ;;
       -h | --help) usage; exit 0 ;;
       *) break ;;
     esac
