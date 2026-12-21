@@ -8,7 +8,7 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phases 1 and 2 of 8 are done, and 3, 4, 5 and 7 are under way.** The gateway runs,
+**Status: Phases 1, 2 and 3 of 8 are done, and 4, 5 and 7 are under way.** The gateway runs,
 fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
 a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
 its model calls through it, each one tagged with the agent role and run it is for.
@@ -19,7 +19,8 @@ its model calls through it, each one tagged with the agent role and run it is fo
   - comparisons of models on the same prompts
   - a regression gate
 
-  The write-up of its results is still to come.
+  On Ensemble's own prompts, Claude Haiku 5.5 passed 91% and Ollama Cloud's Gemma 4 31B, Ensemble's
+  default, 45%, so Ensemble's route now tries Haiku first ([results](docs/phase-3-results.md)).
 - **Phase 4, the warehouse,** loads the request logs, eval results and hand grades, models them with
   dbt and checks them against the ledger. It runs on DuckDB; BigQuery is written but waits on a
   project.
@@ -168,6 +169,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [A model on your own GPU](docs/home-gpu.md): llama.cpp on a home PC over Tailscale, priced at its electricity
 - [Routing policies](docs/router.md): rules run in shadow and as canaries, with a guard that switches a worse canary off
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
+- [Phase 3 results](docs/phase-3-results.md): two judges against a person, models compared on Ensemble's prompts, and what the first runs got wrong
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
 
@@ -198,7 +200,7 @@ docs/                 architecture decisions, local stack guide, results
 |---|---|---|
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
-| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Built; write-up to come |
+| 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Done ([results](docs/phase-3-results.md)) |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | In progress |
 | 5 | Learned router with shadow mode and canary rollout | In progress: shadow and canaries built (ADR 0011) |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Planned |

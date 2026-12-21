@@ -295,7 +295,7 @@ The gate is checked on runs with a real drop, a drop within the tolerance, a dro
 more failed calls, dearer answers, items the cap left out, a missing model and a different suite, and its
 commands on their exit codes. CI also runs the smoke suite through the real gateway.
 
-## Still to come in this phase
+## Results
 
-- The write-up: how far the two judges agreed with each other and with hand grades on Ensemble's
-  answers, and how the models compared on the same prompts.
+How far the judges agreed with each other and with a person on Ensemble's answers, and how models
+compared on the same prompts, are in [phase-3-results.md](phase-3-results.md).
