@@ -66,7 +66,7 @@ for title, items in (("Firing", firing), ("About to fire", pending)):
 names = ["Requests answered (objective 99.5%)", "  availability budget left",
          "Answers under 50 ms overhead (objective 99%)", "  overhead budget left"]
 print("\nOver the last 30 days:")
-for name, raw in zip(names, os.environ["OBJECTIVES_JSON"].splitlines(), strict=False):
+for name, raw in zip(names, os.environ["OBJECTIVES_JSON"].splitlines()):
     try:
         result = json.loads(raw)["data"]["result"]
         value = float(result[0]["value"][1]) if result else None
