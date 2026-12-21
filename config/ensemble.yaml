@@ -9,9 +9,11 @@
 # Timeouts are long on purpose. A model that reasons can take minutes before its first
 # word on a big prompt, and Ensemble itself waits up to 10 minutes of silence and 30 in all.
 #
-# When Ollama cannot answer (a usage limit, an outage), the route falls back to Claude Haiku 5.5
-# through Anthropic's API, if ANTHROPIC_API_KEY is set (deploy/mac/setup.sh --anthropic-key asks for
-# it). The breaker then leaves Ollama alone for a while, and calls go back to it once it answers.
+# The route tries Claude Haiku 5.5 first, through Anthropic's API (ANTHROPIC_API_KEY;
+# deploy/mac/setup.sh --anthropic-key asks for it), and Ollama Cloud's gemma4:31b when Anthropic
+# cannot answer. On 142 of Ensemble's own prompts graded by two judges (docs/evals.md, December
+# 2026), Haiku's answers passed 91% and gemma4:31b's 45%, at about $0.0035 and $0.0017 a call.
+# Without ANTHROPIC_API_KEY, Anthropic refuses at once and every call goes to Ollama.
 #
 # Prices are per million tokens, as published on December 18, 2026: Ollama's on ollama.com/pricing,
 # Anthropic's on platform.claude.com/docs/en/about-claude/pricing. Both charge less for cached input,
@@ -59,12 +61,12 @@ providers:
     max_retries: 0
 
 routes:
-  # Ensemble's team: the model it uses unless told otherwise, on Ollama Cloud, then Claude Haiku
-  # 5.5. For harder work, claude-sonnet-5-5 ($2 in, $10 out) is the next step up.
+  # Ensemble's team: Claude Haiku 5.5, then Ensemble's own default on Ollama Cloud. For harder
+  # work, claude-sonnet-5-5 ($2 in, $10 out) is the next step up.
   ensemble:
     targets:
-      - {provider: ollama-cloud, model: "gemma4:31b"}
       - {provider: anthropic, model: claude-haiku-5-5}
+      - {provider: ollama-cloud, model: "gemma4:31b"}
     # Asked on every request what it would pick, and recorded beside what the route did: it
     # changes nothing (docs/router.md). warehouse.sh's shadow_picks table shows what it would
     # have cost, and the eval comparisons whether its picks answer better.

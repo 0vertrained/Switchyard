@@ -107,7 +107,9 @@ first, and to a canary only once the comparisons say its picks answer as well.
 
 `config/ensemble.yaml` runs `hard-roles` in shadow on the `ensemble` route. It is a first policy, to
 try the machinery on: security reviews and defect reports, the longest prompts with the costliest
-mistakes, would go to Kimi K2.7 Code, and the rest would stay on Gemma 4 31B. Nothing is in a canary
+mistakes, would go to Kimi K2.7 Code, and the rest would stay on the route's own first model. Scored
+offline (`evals.sh policies`), its picks answered no better than the route's own, so it stays a test of
+the machinery, not a candidate. Nothing is in a canary
 yet.
 
 To see what the shadow policy would have done:

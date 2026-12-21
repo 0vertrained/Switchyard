@@ -41,10 +41,12 @@ does all three steps below. These are the steps by hand, for anywhere else.
 
 ### 1. Start Switchyard in front of Ollama Cloud
 
-`config/ensemble.yaml` routes `ensemble` to Ollama Cloud's `gemma4:31b`, Ensemble's default model, with
-timeouts long enough for a model that reasons before it answers. When Ollama cannot answer, because the
-account's usage is spent or the service is down, the route falls back to Claude Haiku 5.5 through Anthropic's
-API, if `ANTHROPIC_API_KEY` is set, and goes back to Ollama once it answers again.
+`config/ensemble.yaml` routes `ensemble` to Claude Haiku 5.5 through Anthropic's API, with Ollama Cloud's
+`gemma4:31b`, Ensemble's default model, behind it, and timeouts long enough for a model that reasons before
+it answers. On 142 of Ensemble's own prompts graded by two judges, Haiku's answers passed 91% and
+`gemma4:31b`'s 45%, at about $0.0035 and $0.0017 a call (docs/evals.md). When Anthropic cannot answer, or
+`ANTHROPIC_API_KEY` is not set, the route answers from Ollama. Until December 21, 2026 the order was the
+other way round.
 
 ```bash
 SWITCHYARD_CONFIG=ensemble.yaml OLLAMA_API_KEY=your-ollama-key make up
