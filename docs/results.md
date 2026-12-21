@@ -108,9 +108,13 @@ The comparisons have limits, stated with them:
 
 ## What it cost to find out
 
-The model calls behind all of this came to about $80 at list prices over four days, by the gateway's
-own ledger. Most of it was the judges. Ensemble's own work through the gateway came to about $19. The
-day on GKE was about a dollar, and BigQuery stayed in its free tier.
+The model calls behind all of this came to $75.63 at list prices over four days, by the gateway's own
+ledger:
+- $56.37 for the judges, 1,922 judgments
+- $18.26 for the candidate models answering Ensemble's prompts
+- $1.00 for Ensemble's own work, 296 calls
+
+The day on GKE was about a dollar, and BigQuery stayed in its free tier.
 
 ## What would come next
 
