@@ -1,38 +1,42 @@
 # Switchyard
 
-An open-source LLM gateway that learns which model each request needs.
+An open-source LLM gateway, built to learn which model each request needs and to prove it with
+evaluations rather than guesses.
 
-Teams call models through one OpenAI-compatible endpoint. Switchyard handles the
-parts every team ends up rebuilding (keys, rate limits, budgets, retries, fallback,
-a cost ledger, traces) and records what each request needed, so a later phase can
-learn to send easy requests to cheap models and hard ones to strong models, and prove
-it with evaluations rather than guesses.
+Teams call models through one OpenAI-compatible endpoint. Switchyard handles what every team ends up
+rebuilding: keys, rate limits, budgets, retries, fallback, a cost ledger and traces. It also records
+what each request was for and what it cost. On top of that sit:
+- an eval engine that grades models on samples of real traffic
+- a warehouse that keeps every number reconciled with the ledger
+- a routing policy engine that runs new policies in shadow, then as guarded canaries
+- a deployment on GKE from Terraform, with objectives and burn-rate alerts
 
-**Status: Phases 1 to 7 of 8 are done; the write-up of their results is the last.** The gateway runs,
-fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
-a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
-its model calls through it, each one tagged with the agent role and run it is for.
-- **Phase 3, the eval engine,** is built:
-  - suites sampled from Ensemble's real traffic, graded across models on Temporal within a spending cap
-  - two judges, with hand grades only where they disagree
-  - batch judging at half the price
-  - comparisons of models on the same prompts
-  - a regression gate
+It was built in eight phases, all done, and ran in front of a real workload:
+[Ensemble](https://github.com/0vertrained/Ensemble), an agent team that writes and reviews code.
 
-  On Ensemble's own prompts, Claude Haiku 5.5 passed 91% and Ollama Cloud's Gemma 4 31B, Ensemble's
-  default, 45%, so Ensemble's route now tries Haiku first ([results](docs/phase-3-results.md)).
-- **Phase 4, the warehouse,** loads the request logs, eval results and hand grades every hour, models
-  them with dbt, and checks them against the ledger, on DuckDB on the Mac or on BigQuery.
-- **Phase 5, the router,** runs policies in shadow and as guarded canaries, scores them offline on
-  graded answers, and learns one from them. On Ensemble's traffic the learned policy is Claude Haiku
-  for every role: no cheaper model came close on any, so the route stays as it is.
-- **Phase 6** runs two objectives with burn-rate alerts, and spent a day on GKE Autopilot, made with
-  Terraform: a half-vCPU replica carries about 100 requests a second, capacity grows with replicas,
-  and the ledger matched the providers to the request in every run ([results](docs/phase-6-results.md)).
-- **Phase 7, a model on a home GPU,** was built and tried on one RTX 3090. It works, but on one card
-  it is slower than the cloud and no cheaper a token, so it is not kept running.
+## Results at a glance
 
-See the [Roadmap](#roadmap).
+The full account is in **[docs/results.md](docs/results.md)**.
+
+- **Reliable and light.**
+  - A provider outage under load failed over with no client errors.
+  - The ledger matched the providers' own counts to the request and the token, in every drill.
+  - On GKE, one replica of half a vCPU added about 1 ms at p95, and carried about 100 requests a
+    second before its own time neared 50 ms. Capacity grew with replicas.
+- **Measured on real traffic, the cheap model was the wrong one.** On 142 of Ensemble's own prompts,
+  each graded by two judges and a person:
+  - Ollama Cloud's Gemma 4 31B, Ensemble's default, passed 43–45%
+  - Claude Haiku 5.5 passed 91–94%, for a third of a cent a call
+
+  Ensemble now goes to Haiku first.
+- **A learned router did not beat the best single model here, and was not shipped.** A perfect router
+  would pass every prompt for 10% more than Haiku alone. But nothing the gateway knows before
+  sending a request says which prompts a cheaper model gets right.
+- **One consumer GPU did not pay its way.** It was slower than the cloud, and no cheaper a token.
+- **Eight faults were found and fixed along the way,** all but one by running the system on real
+  traffic and infrastructure rather than by its tests. Among them: comparisons that cut models'
+  answers off at a judge's length, and a Kubernetes probe that restarted a busy gateway. Also, a
+  ledger record lost on restart, which the warehouse's reconcile caught on BigQuery.
 
 ## What it does
 
@@ -140,44 +144,27 @@ Dashboards: Grafana at <http://localhost:3000>, Jaeger at <http://localhost:1668
 Prometheus at <http://localhost:9090>. [docs/local-stack.md](docs/local-stack.md) covers
 everything else, including breaking the fake providers on purpose.
 
-## Results
+## Results by phase
 
-The drill ([scripts/drill.py](scripts/drill.py)) checks the three things Phase 1 set out
-to prove, and CI runs it on every push to main and every pull request. Full numbers and method:
-[docs/phase-1-results.md](docs/phase-1-results.md).
+| Phase | What was measured | Results |
+|---|---|---|
+| 1. Gateway | Failure drills: outages, a hanging provider, rate limits, the ledger | [phase-1-results.md](docs/phase-1-results.md) |
+| 2. Real workloads | Ensemble's whole team through the gateway, a provider taken down part-way | [ensemble.md](docs/ensemble.md) |
+| 3. Eval engine | Two judges against a person; five models on Ensemble's prompts | [phase-3-results.md](docs/phase-3-results.md) |
+| 4. Warehouse | dbt on DuckDB and BigQuery, reconciled against the ledger | [warehouse.md](docs/warehouse.md) |
+| 5. Learned router | Policies in shadow, as canaries, scored offline, and learned | [router.md](docs/router.md) |
+| 6. Infrastructure | Objectives and alerts; a day on GKE Autopilot at 1, 2 and 4 replicas | [phase-6-results.md](docs/phase-6-results.md) |
+| 7. Self-hosted tier | Gemma 4 31B on an RTX 3090 over Tailscale | [home-gpu.md](docs/home-gpu.md) |
+| 8. Write-up | Cost and quality, across all of it | [results.md](docs/results.md) |
 
-| Run | Requests | Client errors | Ledger vs. provider usage | Latency p50 / p95 | Gateway overhead p95 |
-|---|---:|---:|---|---|---:|
-| Provider returns 503s for 16 s, 50 req/s, Compose stack | 2,000 | 0 | exact match | 8–11 ms / 15–29 ms | 2.0 ms |
-| Provider hangs for 12 s, 30 req/s, Compose stack | 900 | 0 | exact match | 9–13 ms outside the outage | 2.1 ms |
-| Provider returns 503s for 16 s, 100 req/s, plain processes | 4,000 | 0 | exact match | 5 ms / 9 ms | 1.0 ms |
-
-During the hang, requests that had already reached the hanging provider waited out its
-10-second timeout before falling back (p95 of 10.0 s in that window); the circuit opened
-within seconds and later requests went straight to the backup. In every run a key
-limited to 60 requests per minute got exactly 60 answers and 90 refusals with
-`Retry-After` from a burst of 150. All runs used one 2-vCPU machine for
-the gateway, the fakes, the load generator and (for Compose) the whole observability
-stack, so the absolute latencies are an upper bound for the setup, not a capacity claim.
-Capacity on GKE is Phase 6.
-
-Two bugs the drill caught before they shipped:
-
-- **Stale timeouts kept a recovered provider's circuit open.** Requests already waiting
-  on a hanging provider timed out after the circuit opened, and each one restarted the
-  cooldown. The breaker now ignores results from calls that started before it opened.
-- **Keep-alive race.** With the server's idle timeout equal to the client's, a client
-  could reuse a connection the server was closing and see a disconnect. The gateway now
-  keeps idle connections for 75 s, longer than clients and load balancers.
-
-Phase 2 ran Ensemble's own tools proof through the gateway: a whole team run, with a
-stand-in model playing every role and its first service taken down part-way through.
-The run succeeded without switching models itself, 9 of its 11 calls fell back to the
-backup service, and the gateway's ledger matched the run's own log exactly: 11 calls,
-18,936 tokens in and 1,250 out, under 8 roles. See [docs/ensemble.md](docs/ensemble.md).
+CI runs the Phase 1 failure drill against the Compose stack on every push, along with:
+- the gateway, eval and warehouse tests
+- the objectives' rule tests
+- Terraform validation and the Kubernetes manifests checked against their schemas
 
 ## Docs
 
+- [Results](docs/results.md): what all eight phases found, in one place
 - [Local stack](docs/local-stack.md): running it, keys, breaking the fake providers, settings
 - [Ensemble on Switchyard](docs/ensemble.md): agent traffic tagged by role and run, samples, running it on a Mac for Ensemble's server, the rehearsal
 - [Eval engine](docs/evals.md): suites graded across models on Temporal, within a spending cap, and the regression gate
@@ -225,7 +212,7 @@ docs/                 architecture decisions, local stack guide, results
 | 5 | Learned router with shadow mode and canary rollout | Done: built and evaluated; on this traffic the learned policy is the best single model ([findings](docs/router.md)) |
 | 6 | Terraform, GKE Autopilot, SLOs and error budgets | Done: objectives and alerts (ADR 0012), a day on GKE Autopilot from Terraform (ADR 0013, [results](docs/phase-6-results.md)) |
 | 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Done: built, measured and retired ([findings](docs/home-gpu.md)) |
-| 8 | Write-up: cost and quality results | Planned |
+| 8 | Write-up: cost and quality results | Done ([results](docs/results.md)) |
 
 ## Development
 
