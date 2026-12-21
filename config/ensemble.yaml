@@ -10,10 +10,11 @@
 # word on a big prompt, and Ensemble itself waits up to 10 minutes of silence and 30 in all.
 #
 # The route tries Claude Haiku 5.5 first, through Anthropic's API (ANTHROPIC_API_KEY;
-# deploy/mac/setup.sh --anthropic-key asks for it), and Ollama Cloud's gemma4:31b when Anthropic
-# cannot answer. On 142 of Ensemble's own prompts graded by two judges (docs/evals.md, December
-# 2026), Haiku's answers passed 91% and gemma4:31b's 45%, at about $0.0035 and $0.0017 a call.
-# Without ANTHROPIC_API_KEY, Anthropic refuses at once and every call goes to Ollama.
+# deploy/mac/setup.sh --anthropic-key asks for it), and Ollama Cloud's deepseek-v4.1-flash when
+# Anthropic cannot answer. On 142 of Ensemble's own prompts graded by two judges (docs/evals.md,
+# December 2026), Haiku's answers passed 91%, and gemma4:31b's, the Ollama model before it, 45%.
+# deepseek-v4.1-flash replaced gemma4:31b on published coding benchmarks and its price; it has not
+# been graded on Ensemble's prompts yet. Without ANTHROPIC_API_KEY, every call goes to Ollama.
 #
 # Prices are per million tokens, as published on December 18, 2026: Ollama's on ollama.com/pricing,
 # Anthropic's on platform.claude.com/docs/en/about-claude/pricing. Both charge less for cached input,
@@ -61,12 +62,12 @@ providers:
     max_retries: 0
 
 routes:
-  # Ensemble's team: Claude Haiku 5.5, then Ensemble's own default on Ollama Cloud. For harder
-  # work, claude-sonnet-5-5 ($2 in, $10 out) is the next step up.
+  # Ensemble's team: Claude Haiku 5.5, then a coding model on Ollama Cloud. For harder work,
+  # claude-sonnet-5-5 ($2 in, $10 out) is the next step up.
   ensemble:
     targets:
       - {provider: anthropic, model: claude-haiku-5-5}
-      - {provider: ollama-cloud, model: "gemma4:31b"}
+      - {provider: ollama-cloud, model: deepseek-v4.1-flash}
     # Asked on every request what it would pick, and recorded beside what the route did: it
     # changes nothing (docs/router.md). warehouse.sh's shadow_picks table shows what it would
     # have cost, and the eval comparisons whether its picks answer better.
@@ -90,6 +91,9 @@ pricing:
   "ollama-cloud/kimi-k2.7-code": {input_per_mtok: 0.95, output_per_mtok: 4.00}
   "ollama-cloud/glm-5.4": {input_per_mtok: 1.40, output_per_mtok: 4.40}
   "ollama-cloud/deepseek-v4-pro:0813": {input_per_mtok: 1.32, output_per_mtok: 3.96}
+  # December 21, 2026. Half price off-peak, as for deepseek-v4-pro ($0.15 in, $0.60 out); the ledger
+  # charges the peak rate.
+  "ollama-cloud/deepseek-v4.1-flash": {input_per_mtok: 0.30, output_per_mtok: 1.20}
   # The PC's electricity, not a provider's price: 350 W above idle at $0.30 a kWh, at the speeds
   # measured on December 20, 2026 with an RTX 3090 (1,120 tokens a second reading a prompt, 35
   # writing, one request at a time). It errs high where power costs less.
