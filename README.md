@@ -28,7 +28,8 @@ its model calls through it, each one tagged with the agent role and run it is fo
   graded answers, and learns one from them. On Ensemble's traffic the learned policy is Claude Haiku
   for every role: no cheaper model came close on any, so the route stays as it is.
 - **Phase 6** has its objectives, error budgets and alerts running on the local stack. Terraform
-  and GKE wait on a Google Cloud project.
+  and a GKE Autopilot deployment, to measure capacity at one, two and four replicas for a day, are
+  written and checked without a project ([docs/gke.md](docs/gke.md)); they run once there is one.
 - **Phase 7, a model on a home GPU,** was built and tried on one RTX 3090. It works, but on one card
   it is slower than the cloud and no cheaper a token, so it is not kept running.
 
@@ -172,6 +173,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [A model on your own GPU](docs/home-gpu.md): llama.cpp on a home PC over Tailscale, priced at its electricity
 - [Routing policies](docs/router.md): rules run in shadow and as canaries, with a guard that switches a worse canary off
 - [Objectives and alerts](docs/slos.md): what the gateway promises, its error budgets, and the alerts that say when they are going
+- [GKE Autopilot for a day](docs/gke.md): Terraform, the stack on Kubernetes, the drill at one, two and four replicas, BigQuery, costs and teardown
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Phase 3 results](docs/phase-3-results.md): two judges against a person, models compared on Ensemble's prompts, and what the first runs got wrong
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
@@ -194,6 +196,7 @@ tools/fake_provider/  an OpenAI-compatible fake that can fail, hang or slow down
 config/               routing configs: local, Compose, Ensemble on Ollama Cloud, an example
 deploy/local/         collector, Prometheus and Grafana configs for the Compose stack
 deploy/mac/           keeps it running on a Mac for Ensemble's server over Tailscale, and checks it
+deploy/gke/           Terraform, Kubernetes manifests and a script for a day on GKE Autopilot
 scripts/              failure drill and Locust load test
 docs/                 architecture decisions, local stack guide, results
 ```
@@ -207,7 +210,7 @@ docs/                 architecture decisions, local stack guide, results
 | 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Done ([results](docs/phase-3-results.md)) |
 | 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Done on DuckDB, loaded hourly (ADR 0009); BigQuery written, first load with the cloud project |
 | 5 | Learned router with shadow mode and canary rollout | Done: built and evaluated; on this traffic the learned policy is the best single model ([findings](docs/router.md)) |
-| 6 | Terraform, GKE Autopilot, SLOs and error budgets | In progress: SLOs, budgets and alerts locally (ADR 0012); GKE waits on a project |
+| 6 | Terraform, GKE Autopilot, SLOs and error budgets | In progress: SLOs, budgets and alerts locally (ADR 0012); GKE written and checked offline (ADR 0013), waits on a project |
 | 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Done: built, measured and retired ([findings](docs/home-gpu.md)) |
 | 8 | Write-up: cost and quality results | Planned |
 

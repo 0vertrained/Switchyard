@@ -1,0 +1,31 @@
+# Switchyard on GKE Autopilot: the gateway, the two fake providers, Postgres, the request-log
+# bucket and the objectives. deploy/gke/deploy.sh applies it through an overlay that sets the
+# images and the Google Cloud names from Terraform; on its own it renders with placeholders.
+#
+# Two files come from elsewhere in the repository, so it builds with
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/gke/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: switchyard
+
+labels:
+  - pairs: {app.kubernetes.io/part-of: switchyard}
+    includeTemplates: true
+
+resources:
+  - namespace.yaml
+  - settings.yaml
+  - request-logs.yaml
+  - postgres.yaml
+  - fake-providers.yaml
+  - gateway.yaml
+  - monitoring.yaml
+  - slo-rules.yaml
+
+configMapGenerator:
+  # The routes to the two fake providers, the same file the Compose stack uses: the Services
+  # fake-a and fake-b answer on port 9000, as the Compose services do.
+  - name: routing
+    files:
+      - routing.yaml=../../../config/compose.yaml

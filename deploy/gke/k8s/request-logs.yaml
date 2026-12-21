@@ -1,0 +1,39 @@
+# The request-log bucket, mounted through GKE's Cloud Storage FUSE driver. Every gateway replica
+# writes its Parquet files here, a file a minute, named for the replica; the warehouse loader's
+# Job mounts the same claim read-only. A bucket, unlike a disk, can be shared by pods on any
+# node, and it outlives the pods, so the logs of replicas scaled away are kept.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: switchyard-request-logs
+spec:
+  accessModes: [ReadWriteMany]
+  capacity:
+    storage: 5Gi # required, but a bucket has no size; nothing is reserved or billed by it
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: gcs-request-logs # no such class exists: it only pairs this volume and its claim
+  mountOptions:
+    - implicit-dirs
+    # The gateway and the loader both run as 10001.
+    - uid=10001
+    - gid=10001
+    - file-mode=640
+    - dir-mode=750
+  csi:
+    driver: gcsfuse.csi.storage.gke.io
+    volumeHandle: set-by-deploy-sh # the bucket's name
+  claimRef:
+    namespace: switchyard
+    name: request-logs
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: request-logs
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: gcs-request-logs
+  volumeName: switchyard-request-logs
+  resources:
+    requests:
+      storage: 5Gi

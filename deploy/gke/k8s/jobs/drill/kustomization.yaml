@@ -1,0 +1,20 @@
+# The Phase 1 failure drill, run once in the cluster. deploy.sh drill renders it with the
+# gateway's image and the rate, length and kind of outage asked for.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: switchyard
+
+labels:
+  - pairs: {app.kubernetes.io/part-of: switchyard}
+    includeTemplates: true
+
+resources:
+  - drill.yaml
+
+configMapGenerator:
+  - name: drill-script
+    files:
+      - drill.py=../../../../../scripts/drill.py
+    options:
+      disableNameSuffixHash: true # one script, replaced on every run

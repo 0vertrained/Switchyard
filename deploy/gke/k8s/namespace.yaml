@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: switchyard
+  labels:
+    # Every pod here meets the restricted standard; enforcing only the baseline leaves room for
+    # the sidecar GKE adds to pods that mount the request-log bucket.
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

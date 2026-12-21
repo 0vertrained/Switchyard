@@ -95,6 +95,53 @@ jobs:
       - run: uv sync --frozen --extra bigquery
       - run: uv run pytest -q
 
+  # Phase 6's GKE deployment (docs/gke.md), checked without a Google Cloud project: Terraform
+  # validates, the manifests validate against Kubernetes' schemas and Google's CRDs, the
+  # objectives on GKE pass the local rule tests, and the deploy script passes shellcheck.
+  gke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Terraform (deploy/gke/terraform)
+        run: |
+          tf() {
+            docker run --rm -v "$PWD/deploy/gke/terraform:/work" -w /work \
+              -e CHECKPOINT_DISABLE=1 hashicorp/terraform:1.17.3 "$@"
+          }
+          tf fmt -check -diff
+          tf init -backend=false -input=false
+          tf validate
+      # Two files come from elsewhere in the repository (config/compose.yaml, scripts/drill.py),
+      # hence the load restrictor. Google's CRD schemas are from the datreeio catalog, pinned.
+      - name: Manifests (deploy/gke/k8s)
+        run: |
+          for dir in deploy/gke/k8s deploy/gke/k8s/jobs/drill deploy/gke/k8s/jobs/warehouse; do
+            docker run --rm -v "$PWD:/src:ro" registry.k8s.io/kustomize/kustomize:v5.8.1 \
+              build --load-restrictor LoadRestrictionsNone "/src/$dir"
+            echo ---
+          done > "$RUNNER_TEMP/gke.yaml"
+          docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary \
+            -kubernetes-version 1.34.0 -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/6e41066928e40c53fca051e347546547ec96bb43/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            - < "$RUNNER_TEMP/gke.yaml"
+      - name: Objectives on GKE match the local ones and pass their tests
+        run: |
+          uv run python deploy/gke/k8s/slo_rules.py --promtool "$RUNNER_TEMP/gke-rules"
+          git diff --exit-code deploy/gke/k8s/slo-rules.yaml
+          docker run --rm -v "$RUNNER_TEMP/gke-rules:/c:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check rules /c/slo-rules.yml
+          docker run --rm -v "$RUNNER_TEMP/gke-rules:/c:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 test rules /c/slo-rules.test.yml
+      - name: Deploy script
+        run: docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.12.0 /mnt/deploy/gke/deploy.sh
+
   # Builds the images and runs the Phase 1 failure drill against the Compose stack:
   # rate limits, failover during an outage, and the ledger against provider usage.
   drill:

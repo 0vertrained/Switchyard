@@ -1,0 +1,18 @@
+# Google Cloud Managed Service for Prometheus, which Autopilot runs: it scrapes the gateway's
+# replicas and keeps the samples in Cloud Monitoring. The objectives and alerts are in
+# slo-rules.yaml.
+#
+# Every 30 s rather than the local stack's 5 s: the service bills by sample, and the shortest
+# window any rule reads is five minutes. The `job` label is this resource's name, as the rules'
+# `up{job="switchyard-gateway"}` expects.
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: switchyard-gateway
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: gateway}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

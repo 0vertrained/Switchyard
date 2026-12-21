@@ -149,6 +149,9 @@ The image then builds with Google's client libraries in it, and the loader creat
 and the request table is partitioned by day. The first time, check that `reconcile` agrees and that
 `report` shows what it shows on DuckDB.
 
+On GKE, `deploy/gke/deploy.sh bigquery` does the same with Workload Identity instead of a key file,
+loading the request logs the gateway's replicas wrote to a bucket ([gke.md](gke.md)).
+
 ## Still to come in this phase
 
 - The first load into a real BigQuery project, once there is one.

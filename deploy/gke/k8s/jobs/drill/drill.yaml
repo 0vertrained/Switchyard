@@ -1,0 +1,65 @@
+# scripts/drill.py against the gateway's replicas and the two fake providers, inside the
+# cluster. It runs in the gateway's image, which has the Python and httpx it needs, with the
+# script mounted from a ConfigMap. Its JSON report is printed after a marker line, where
+# deploy.sh finds it in the Job's log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: drill
+spec:
+  backoffLimit: 0 # a failed drill is a result, not something to retry
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: drill}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: drill
+          image: switchyard-gateway
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              spread=""
+              if [ "$DRILL_SPREAD" = "true" ]; then spread="--spread"; fi
+              python /drill/drill.py \
+                --gateway http://gateway:8080 --replicas gateway-replicas:8080 $spread \
+                --admin-token "$SWITCHYARD_ADMIN_TOKEN" \
+                --fake-a http://fake-a:9000 --fake-b http://fake-b:9000 \
+                --rps "$DRILL_RPS" --duration "$DRILL_DURATION" --outage "$DRILL_OUTAGE" \
+                --report /tmp/report.json
+              status=$?
+              echo "--- drill report ---"
+              cat /tmp/report.json
+              exit $status
+          env:
+            # deploy.sh drill sets these.
+            - {name: DRILL_RPS, value: "50"}
+            - {name: DRILL_DURATION, value: "40"}
+            - {name: DRILL_OUTAGE, value: error}
+            - {name: DRILL_SPREAD, value: "true"}
+            - name: SWITCHYARD_ADMIN_TOKEN
+              valueFrom: {secretKeyRef: {name: switchyard, key: admin-token}}
+          # One Python process: more than a vCPU would sit idle.
+          resources:
+            requests: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}
+            limits: {cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: script, mountPath: /drill, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap: {name: drill-script}
+        - name: tmp
+          emptyDir: {}

@@ -80,5 +80,8 @@ checks that the dashboards in the repository are what `deploy/local/grafana/dash
 
 ## Still to come in this phase
 
-- Sending alerts somewhere that does not need this Mac awake, which comes with running on GKE.
-- Terraform for GKE Autopilot, and the same objectives on it, once there is a Google Cloud project.
+- The same objectives on GKE: `deploy/gke/k8s/slo-rules.yaml` holds them for Google's managed
+  Prometheus, generated from `slo-rules.yml`, and CI runs the tests above against it. They first run
+  with the GKE deployment ([gke.md](gke.md)), once there is a Google Cloud project.
+- Sending alerts somewhere that does not need this Mac awake. On GKE they go to a managed
+  Alertmanager, which still needs a receiver.

@@ -25,3 +25,11 @@ config/local.override.yaml
 .idea/
 .vscode/
 .DS_Store
+
+# deploy/gke: Terraform's working files, local state and settings, and what deploy.sh writes
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+terraform.tfvars
+deploy/gke/.work/

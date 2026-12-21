@@ -1,0 +1,13 @@
+# The warehouse loader, run once against BigQuery. deploy.sh bigquery renders it with the
+# warehouse image built for BigQuery.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: switchyard
+
+labels:
+  - pairs: {app.kubernetes.io/part-of: switchyard}
+    includeTemplates: true
+
+resources:
+  - warehouse.yaml

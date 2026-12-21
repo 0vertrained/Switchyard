@@ -1,0 +1,149 @@
+# The gateway: a Deployment the HorizontalPodAutoscaler sizes, a Service for clients, a headless
+# Service that resolves to every replica (the drill reads each one's metrics through it), and a
+# disruption budget.
+#
+# Each replica is one Python process, so it is given half a vCPU, with limits equal to requests:
+# a replica's capacity is then the same number wherever it lands, which is what the drill
+# measures. Autopilot bills pods by what they request.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  # No replica count here: the HorizontalPodAutoscaler owns it, and applying this file again
+  # must not reset it.
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app.kubernetes.io/name: gateway}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: gateway}
+      annotations:
+        # GKE adds a Cloud Storage FUSE sidecar to mount the request-log bucket. Its own
+        # requests, smaller than the default 250m, 256Mi and 5Gi: it writes one small file a
+        # minute.
+        gke-gcsfuse/volumes: "true"
+        gke-gcsfuse/cpu-request: 100m
+        gke-gcsfuse/memory-request: 128Mi
+        gke-gcsfuse/ephemeral-storage-request: 1Gi
+    spec:
+      serviceAccountName: gateway
+      # uvicorn waits up to 30 s for requests in flight, then the gateway flushes its ledger
+      # and its request log.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app.kubernetes.io/name: gateway}
+      containers:
+        - name: gateway
+          image: switchyard-gateway
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            # The fake providers' routes, from config/compose.yaml (kustomization.yaml).
+            - {name: SWITCHYARD_CONFIG_PATH, value: /etc/switchyard/routing.yaml}
+            - {name: SWITCHYARD_REQUEST_LOG_DIR, value: /data/request-logs}
+            - name: SWITCHYARD_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: switchyard, key: database-url}}
+            - name: SWITCHYARD_ADMIN_TOKEN
+              valueFrom: {secretKeyRef: {name: switchyard, key: admin-token}}
+            - name: SWITCHYARD_PROMPT_HASH_KEY
+              valueFrom: {secretKeyRef: {name: switchyard, key: prompt-hash-key}}
+          # Real providers' keys, only if deploy.sh was asked to copy them in. The drill needs none.
+          envFrom:
+            - secretRef: {name: provider-keys, optional: true}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            # Ready once started with its keys loaded; it stays ready through a database outage
+            # for the grace period, serving keys from its cache (ADR 0004).
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          lifecycle:
+            # Give the Services a moment to stop sending new requests before shutdown begins.
+            preStop:
+              exec: {command: ["sleep", "5"]}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
+            limits: {cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true # it writes only its request logs, to the bucket
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: routing, mountPath: /etc/switchyard, readOnly: true}
+            - {name: request-logs, mountPath: /data/request-logs}
+      volumes:
+        - name: routing
+          configMap: {name: routing}
+        - name: request-logs
+          persistentVolumeClaim: {claimName: request-logs}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  # Inside the cluster only: the drill runs in the cluster, and nothing here is exposed to the
+  # internet. `kubectl port-forward svc/gateway 8080` reaches it from your machine.
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# Resolves to the address of every ready replica.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-replicas
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: gateway}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: gateway
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: gateway}
+  # deploy.sh drill pins both to the replica count being measured, then puts these back.
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    # The gateway container's CPU only, not the FUSE sidecar's.
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: gateway
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gateway
+spec:
+  # Node upgrades take replicas down one at a time.
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: gateway}

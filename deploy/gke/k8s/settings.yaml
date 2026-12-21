@@ -1,0 +1,27 @@
+# Where things are in Google Cloud. deploy.sh fills these in from Terraform's outputs when it
+# applies this folder; the values here are placeholders.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcp
+data:
+  project: set-by-deploy-sh
+  bigquery-location: US
+  bigquery-dataset: switchyard
+---
+# The gateway reaches the request-log bucket as a Google service account, through Workload
+# Identity (deploy/gke/terraform/main.tf). Only the bucket's FUSE sidecar uses it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gateway
+  annotations:
+    iam.gke.io/gcp-service-account: set-by-deploy-sh
+---
+# The warehouse loader's Job: reads the request logs and loads BigQuery.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: warehouse
+  annotations:
+    iam.gke.io/gcp-service-account: set-by-deploy-sh

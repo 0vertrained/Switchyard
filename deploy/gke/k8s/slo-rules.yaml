@@ -1,0 +1,126 @@
+# Written by slo_rules.py from deploy/local/slo-rules.yml: edit the rules there, then run
+#   uv run python deploy/gke/k8s/slo_rules.py
+#
+# The objectives and alerts of docs/slos.md, evaluated by Google Cloud Managed Service for
+# Prometheus. A Rules resource's queries see only this namespace's metrics. Alerts go to the
+# managed Alertmanager, which sends them nowhere until it is given a receiver (docs/gke.md).
+apiVersion: monitoring.googleapis.com/v1
+kind: Rules
+metadata:
+  name: switchyard-slos
+spec:
+  groups:
+    - name: switchyard-slis
+      interval: 30s
+      rules:
+        - record: switchyard:sli_bad:ratio_rate5m
+          expr: sum(rate(switchyard_sli_requests_total{result="bad"}[5m])) / sum(rate(switchyard_sli_requests_total[5m]))
+        - record: switchyard:sli_bad:ratio_rate30m
+          expr: sum(rate(switchyard_sli_requests_total{result="bad"}[30m])) / sum(rate(switchyard_sli_requests_total[30m]))
+        - record: switchyard:sli_bad:ratio_rate1h
+          expr: sum(rate(switchyard_sli_requests_total{result="bad"}[1h])) / sum(rate(switchyard_sli_requests_total[1h]))
+        - record: switchyard:sli_bad:ratio_rate6h
+          expr: sum(rate(switchyard_sli_requests_total{result="bad"}[6h])) / sum(rate(switchyard_sli_requests_total[6h]))
+        - record: switchyard:sli_bad:ratio_rate30d
+          expr: sum(rate(switchyard_sli_requests_total{result="bad"}[30d])) / sum(rate(switchyard_sli_requests_total[30d]))
+        - record: switchyard:sli_requests:increase1h
+          expr: sum(increase(switchyard_sli_requests_total[1h]))
+        - record: switchyard:sli_requests:increase6h
+          expr: sum(increase(switchyard_sli_requests_total[6h]))
+        - record: switchyard:overhead_slow:ratio_rate6h
+          expr: 1 - sum(rate(switchyard_gateway_overhead_seconds_bucket{le="0.05"}[6h])) / sum(rate(switchyard_gateway_overhead_seconds_count[6h]))
+        - record: switchyard:overhead_slow:ratio_rate30d
+          expr: 1 - sum(rate(switchyard_gateway_overhead_seconds_bucket{le="0.05"}[30d])) / sum(rate(switchyard_gateway_overhead_seconds_count[30d]))
+        - record: switchyard:overhead:increase6h
+          expr: sum(increase(switchyard_gateway_overhead_seconds_count[6h]))
+        - record: switchyard:availability_budget_left:30d
+          expr: 1 - switchyard:sli_bad:ratio_rate30d / 0.005
+        - record: switchyard:overhead_budget_left:30d
+          expr: 1 - switchyard:overhead_slow:ratio_rate30d / 0.01
+    - name: switchyard-alerts
+      interval: 15s
+      rules:
+        - alert: GatewayDown
+          expr: up{job="switchyard-gateway"} == 0
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: The gateway is not answering Prometheus.
+            what_to_do: Run deploy/gke/deploy.sh status, and `kubectl -n switchyard logs deploy/gateway`.
+        - alert: AvailabilityBudgetBurningFast
+          expr: |
+            switchyard:sli_bad:ratio_rate1h > (14.4 * 0.005)
+            and switchyard:sli_bad:ratio_rate5m > (14.4 * 0.005)
+            and switchyard:sli_requests:increase1h >= 20
+          labels:
+            severity: page
+          annotations:
+            summary: '{{ $value | humanizePercentage }} of the last hour''s requests failed: a month''s error budget gone in two days at this rate.'
+            what_to_do: 'See which provider fails: switchyard_requests_total by provider and outcome in Cloud Monitoring''s Metrics Explorer, and whether every target of a route is down.'
+        - alert: AvailabilityBudgetBurningSlowly
+          expr: |
+            switchyard:sli_bad:ratio_rate6h > (6 * 0.005)
+            and switchyard:sli_bad:ratio_rate30m > (6 * 0.005)
+            and switchyard:sli_requests:increase6h >= 50
+          labels:
+            severity: ticket
+          annotations:
+            summary: '{{ $value | humanizePercentage }} of the last six hours'' requests failed: a month''s error budget gone in five days at this rate.'
+            what_to_do: Look for a provider failing now and then, or streams cut short.
+        - alert: GatewayOverheadSlow
+          expr: |
+            switchyard:overhead_slow:ratio_rate6h > (6 * 0.01)
+            and switchyard:overhead:increase6h >= 50
+          labels:
+            severity: ticket
+          annotations:
+            summary: The gateway itself took over 50 ms on {{ $value | humanizePercentage }} of answers in six hours.
+            what_to_do: Check the gateway pods' CPU (`kubectl -n switchyard top pods`) against their limits, and Postgres; the gateway's own work should take a few milliseconds.
+        - alert: ProviderCircuitOpen
+          expr: max by (provider) (switchyard_circuit_open) == 1
+          for: 10m
+          labels:
+            severity: ticket
+          annotations:
+            summary: '{{ $labels.provider }} has failed often enough that the gateway has been skipping it for ten minutes.'
+            what_to_do: Its routes are answering from their next target. Check the provider's status page and its key.
+        - alert: RouteFallingBack
+          expr: |
+            sum by (route) (increase(switchyard_fallbacks_total[30m]))
+              / sum by (route) (increase(switchyard_requests_total[30m])) > 0.2
+            and sum by (route) (increase(switchyard_requests_total[30m])) >= 10
+          labels:
+            severity: ticket
+          annotations:
+            summary: Over a fifth of route {{ $labels.route }}'s requests in 30 minutes went past its first target.
+            what_to_do: Its first provider is failing, and its answers are coming from the route's next target.
+        - alert: KeyBudgetSpent
+          expr: increase(switchyard_rejected_total{reason="budget"}[15m]) > 0
+          labels:
+            severity: ticket
+          annotations:
+            summary: A key has spent its daily budget, and its requests are refused until midnight UTC.
+            what_to_do: GET /admin/ledger/summary shows the key's spend today; PATCH /admin/keys/<key_id> raises its daily budget if it should have more.
+        - alert: LedgerDroppingRecords
+          expr: increase(switchyard_ledger_dropped_total[10m]) > 0
+          labels:
+            severity: page
+          annotations:
+            summary: The ledger's buffer is full and request records are being dropped, so spend is going unrecorded.
+            what_to_do: 'Postgres is down or too slow: `kubectl -n switchyard get pods -l app.kubernetes.io/name=postgres`, and its logs.'
+        - alert: KeyStoreUnreachable
+          expr: switchyard_degraded == 1
+          for: 5m
+          labels:
+            severity: ticket
+          annotations:
+            summary: The gateway cannot reach its key store and is serving keys from its cache.
+            what_to_do: Check the Postgres pod. New and revoked keys take effect only once it is back.
+        - alert: CanarySwitchedOff
+          expr: increase(switchyard_canary_switched_off_total[1h]) > 0
+          labels:
+            severity: info
+          annotations:
+            summary: The canary on route {{ $labels.route }} did worse than the rest of the route and was switched off.
+            what_to_do: GET /admin/canaries says why (docs/router.md).
