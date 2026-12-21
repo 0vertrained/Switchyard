@@ -1,0 +1,56 @@
+# Switchyard's warehouse on BigQuery: this Mac's request logs and eval results, 2026-12-21
+
+## reconcile against the gateway's Postgres ledger
+Requests before 2026-12-21 06:48 UTC: 3364 over 4 days, $75.6257 in the ledger.
+1 days differ:
+  2026-12-20  ledger 1942 requests $45.302466, warehouse 1941 requests $45.273894
+    only in the ledger: req_aba5b6327d3b4eb9b58a6eca44ec9853
+
+## report
+
+Spend by day
+  day         requests  errors  cost $ 
+  2026-12-21  1305      0       30.2643
+  2026-12-20  1941      1       45.2739
+  2026-12-19  83        0       0.0125 
+  2026-12-18  34        0       0.0465 
+
+Costliest tasks
+  task                               requests  cost $  p50 ms 
+  eval.judge                         1922      56.367  5711.0 
+  ensemble.developer.change_set      434       5.8505  4633.0 
+  ensemble.reviewer.review           358       4.9165  5206.0 
+  ensemble.qa.test_suite             126       3.0587  9636.0 
+  ensemble.architect.architecture    115       1.3824  2471.0 
+  ensemble.security.security_review  55        0.9821  12798.0
+  ensemble.tech_lead.task_plan       47        0.8017  15442.0
+  ensemble.product_owner.prd         49        0.6789  20433.0
+  ensemble.tech_lead.defect_report   31        0.5252  8756.0 
+  untagged                           54        0.4582  4247.0 
+
+Eval runs
+  run                                                                model                             items  score  passed  cost $
+  ensemble-20261220-deepseek-v4.1-flash-20261221-055242-ee8b-judge2  recorded                          88     0.628  0.648   2.8677
+  ensemble-20261220-deepseek-v4.1-flash-20261221-055242-ee8b-judge1  recorded                          88     0.514  0.466   1.4268
+  ensemble-20261220-20261221-055242-ee8b                             ollama-cloud/deepseek-v4.1-flash  142                   0.7472
+  ensemble-20261220-kimi-k2.7-code-20261220-231116-47ac-judge2       recorded                          132    0.674  0.621   4.3073
+  ensemble-20261220-glm-5.4-20261220-231116-47ac-judge2              recorded                          142    0.674  0.655   4.7152
+  ensemble-20261220-gemma4-31b-20261220-231116-47ac-judge2           recorded                          142    0.551  0.38    4.9814
+  ensemble-20261220-gemma4-31b-20261220-231116-47ac-judge1           recorded                          142    0.539  0.43    2.573 
+  ensemble-20261220-glm-5.4-20261220-231116-47ac-judge1              recorded                          142    0.577  0.507   2.3808
+  ensemble-20261220-kimi-k2.7-code-20261220-231116-47ac-judge1       recorded                          132    0.602  0.538   2.1957
+  ensemble-20261220-20261220-231116-47ac                             ollama-cloud/gemma4:31b           142                   0.2548
+
+Quality by task and model (graded traffic)
+  task                               model             graded  settled  score  passed  $ each 
+  ensemble.developer.change_set      claude-haiku-5-5  47      47       0.816  0.787   0.00322
+  ensemble.reviewer.review           claude-haiku-5-5  40      40       0.859  0.925   0.00213
+  ensemble.qa.test_suite             claude-haiku-5-5  13      13       0.731  0.769   0.01128
+  ensemble.architect.architecture    claude-haiku-5-5  12      12       0.865  1.0     0.00321
+  ensemble.security.security_review  claude-haiku-5-5  6       6        0.917  1.0     0.00343
+  ensemble.product_owner.prd         claude-haiku-5-5  5       5        0.775  1.0     0.00261
+  untagged                           claude-haiku-5-5  5       5        0.775  0.8     0.00126
+  ensemble.tech_lead.task_plan       claude-haiku-5-5  5       5        0.925  1.0     0.00322
+  ensemble.release.release_note      claude-haiku-5-5  4       4        0.781  1.0     0.00165
+  ensemble.tech_lead.defect_report   claude-haiku-5-5  3       3        0.875  1.0     0.00314
+  ensemble.designer.design_spec      claude-haiku-5-5  2       2        0.813  1.0     0.00223

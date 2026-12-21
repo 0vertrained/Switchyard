@@ -1,0 +1,14 @@
+# kubectl top pods, halfway through the drill's outage phase
+NAME                       CPU(cores)   MEMORY(bytes)   
+fake-a-76d5587d59-qms2m    2m           42Mi            
+fake-b-5f7cbbbbbc-slddj    2m           45Mi            
+gateway-597fb9877b-4h9c2   41m          168Mi           
+postgres-0                 17m          65Mi            
+
+# kubectl get pods -o wide
+NAME                       READY   STATUS    RESTARTS      AGE     IP            NODE                                        NOMINATED NODE   READINESS GATES
+drill-p68b7                1/1     Running   0             26s     10.14.0.134   gk3-switchyard-nap-14inl4i5-cb48eb09-578l   <none>           <none>
+fake-a-76d5587d59-qms2m    1/1     Running   0             7m43s   10.14.0.3     gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+fake-b-5f7cbbbbbc-slddj    1/1     Running   0             7m43s   10.14.0.4     gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+gateway-597fb9877b-4h9c2   1/2     Running   1 (68s ago)   7m42s   10.14.0.18    gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+postgres-0                 1/1     Running   0             7m42s   10.14.0.23    gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>

@@ -389,3 +389,27 @@ def test_the_availability_objective_counts_only_the_gateways_own_failures() -> N
     assert sli_result("stream_error", 200) == "bad", "a stream cut short failed the caller"
     assert sli_result("error", 400) == "", "the client's own bad request"
     assert sli_result("client_cancelled", 499) == "", "the client went away"
+
+
+def test_the_stack_lets_the_gateway_write_its_logs_before_killing_it() -> None:
+    """Uvicorn waits up to its graceful timeout for requests in flight, and only then does the
+    gateway write its last ledger records and request logs. Docker and Kubernetes must wait
+    longer than that, or a request answered just before a restart is lost from the logs."""
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    main = (root / "gateway/src/switchyard_gateway/__main__.py").read_text()
+    graceful = int(re.search(r"timeout_graceful_shutdown=(\d+)", main).group(1))  # type: ignore[union-attr]
+    compose = yaml.safe_load((root / "compose.yaml").read_text())
+    stop = compose["services"]["gateway"]["stop_grace_period"]
+    assert int(stop.rstrip("s")) >= graceful + 10, "Docker's stop must outlast the graceful wait"
+    manifests = yaml.safe_load_all((root / "deploy/gke/k8s/gateway.yaml").read_text())
+    deployment = next(m for m in manifests if m and m.get("kind") == "Deployment")
+    pod = deployment["spec"]["template"]["spec"]
+    assert pod["terminationGracePeriodSeconds"] >= graceful + 10
+    (container,) = [c for c in pod["containers"] if c["name"] == "gateway"]
+    probe = container["livenessProbe"]
+    assert probe["timeoutSeconds"] * probe["failureThreshold"] >= 30, "busy is not dead"

@@ -1,0 +1,132 @@
+{
+  "passed": true,
+  "settings": {
+    "gateway": "http://gateway:8080",
+    "replicas": "gateway-replicas:8080",
+    "spread": "True",
+    "fake_a": "http://fake-a:9000",
+    "fake_b": "http://fake-b:9000",
+    "rps": "50.0",
+    "duration": "40.0",
+    "outage": "error",
+    "report": "/tmp/report.json"
+  },
+  "checks": [
+    {
+      "name": "key over its limit gets 429s",
+      "passed": true,
+      "detail": "60 served, 90 refused with 429, 0 other"
+    },
+    {
+      "name": "outage fails over with no client errors",
+      "passed": true,
+      "detail": "2000 requests, 0 client errors, 755 served by fake-b during the outage"
+    },
+    {
+      "name": "traffic returns to fake-a after the outage",
+      "passed": true,
+      "detail": "after the outage: {'fake-b': 203, 'fake-a': 471}"
+    },
+    {
+      "name": "p95 gateway overhead under 50 ms",
+      "passed": true,
+      "detail": "p50 0.5 ms, p95 1.0 ms (time added on top of provider time)"
+    },
+    {
+      "name": "ledger matches provider usage",
+      "passed": true,
+      "detail": "exact match on requests and tokens for both providers"
+    }
+  ],
+  "numbers": {
+    "replicas": 1,
+    "rate_limit": {
+      "ok": 60,
+      "429": 90,
+      "other": 0
+    },
+    "outage": {
+      "requests": 2000,
+      "achieved_rps": 50.0,
+      "client_errors": 0,
+      "requests_by_replica": [
+        2000
+      ],
+      "windows": {
+        "before": {
+          "requests": 500,
+          "providers": {
+            "fake-a": 479
+          },
+          "cache_hits": 21,
+          "fallbacks": 0,
+          "p50_ms": 11.8,
+          "p95_ms": 25.9,
+          "max_ms": 86.6
+        },
+        "during": {
+          "requests": 800,
+          "providers": {
+            "fake-b": 755
+          },
+          "cache_hits": 45,
+          "fallbacks": 755,
+          "p50_ms": 9.7,
+          "p95_ms": 13.5,
+          "max_ms": 204.8
+        },
+        "after": {
+          "requests": 700,
+          "providers": {
+            "fake-b": 203,
+            "fake-a": 471
+          },
+          "cache_hits": 26,
+          "fallbacks": 203,
+          "p50_ms": 8.9,
+          "p95_ms": 11.8,
+          "max_ms": 23.5
+        }
+      }
+    },
+    "gateway_overhead_ms": {
+      "p50": 0.51,
+      "p95": 0.98
+    },
+    "ledger": {
+      "by_provider": [
+        {
+          "provider": "fake-a",
+          "requests": [
+            1010,
+            1010
+          ],
+          "input_tokens": [
+            9470,
+            9470
+          ],
+          "output_tokens": [
+            16160,
+            16160
+          ]
+        },
+        {
+          "provider": "fake-b",
+          "requests": [
+            958,
+            958
+          ],
+          "input_tokens": [
+            8906,
+            8906
+          ],
+          "output_tokens": [
+            15328,
+            15328
+          ]
+        }
+      ],
+      "cost_usd": 0.050931
+    }
+  }
+}

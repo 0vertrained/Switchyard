@@ -71,6 +71,11 @@ services:
     # Bound to this machine only. On a machine in a Tailscale network, set SWITCHYARD_BIND to
     # its Tailscale address so other devices on that network, and nothing else, can reach it.
     ports: ["${SWITCHYARD_BIND:-127.0.0.1}:8080:8080"]
+    # Uvicorn lets requests in flight finish for up to 30 s, then the gateway writes its last
+    # ledger records and request logs. Docker's default 10 s killed it first, and a request
+    # answered then was in the ledger but missing from the request logs (the warehouse's
+    # reconcile caught one, December 20, 2026).
+    stop_grace_period: 45s
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["request-logs:/data/request-logs"]
 

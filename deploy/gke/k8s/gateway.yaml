@@ -70,14 +70,20 @@ spec:
             failureThreshold: 45
           readinessProbe:
             # Ready once started with its keys loaded; it stays ready through a database outage
-            # for the grace period, serving keys from its cache (ADR 0004).
+            # for the grace period, serving keys from its cache (ADR 0004). A replica too busy
+            # to answer in 3 s is taken out of the Service for a while, not restarted.
             httpGet: {path: /readyz, port: http}
             periodSeconds: 5
-            failureThreshold: 2
-          livenessProbe:
-            httpGet: {path: /healthz, port: http}
-            periodSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 3
+          livenessProbe:
+            # Restarts a replica that has stopped answering for a minute, not one that is busy:
+            # with Kubernetes's default one-second timeout, an overloaded gateway was killed
+            # mid-drill, and the restart turned slow answers into refused connections.
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 4
           lifecycle:
             # Give the Services a moment to stop sending new requests before shutdown begins.
             preStop:

@@ -318,6 +318,17 @@ EOF
   get_credentials
   create_secrets
 
+  # The objectives are a Managed Prometheus Rules resource, which its operator's webhook checks:
+  # on a new cluster the operator waits for a node like everything else, so wait for it too.
+  say "Waiting for Managed Prometheus to accept rules (on a new cluster, a few minutes)"
+  local waited=0
+  until [[ -n $(kubectl -n gke-gmp-system get endpoints gmp-operator \
+    -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null) ]]; do
+    ((waited < 900)) || die "Managed Prometheus's operator did not start within 15 minutes"
+    sleep 10
+    ((waited += 10)) || true
+  done
+
   say "Applying deploy/gke/k8s: the gateway, two fake providers, Postgres and the objectives"
   note "Nothing gets a public address; reach the gateway with kubectl port-forward."
   render_stack | k apply -f -
