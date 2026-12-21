@@ -105,14 +105,15 @@ first, and to a canary only once the comparisons say its picks answer as well.
 
 ## Ensemble's route today
 
-`config/ensemble.yaml` runs `hard-roles` in shadow on the `ensemble` route. It is a first policy, to
-try the machinery on: security reviews and defect reports, the longest prompts with the costliest
-mistakes, would go to Kimi K2.7 Code, and the rest would stay on the route's own first model. Scored
-offline (`evals.sh policies`), its picks answered no better than the route's own, so it stays a test of
-the machinery, not a candidate. Nothing is in a canary
-yet.
+No policy runs on the `ensemble` route today. The first, `hard-roles`, ran in shadow on December 20
+and 21, 2026, to try the machinery on real traffic. It would have sent security reviews and defect
+reports, the longest prompts with the costliest mistakes, to Kimi K2.7 Code, and the rest to the route's
+own first model. Scored offline (`evals.sh policies`) on 132 of Ensemble's prompts, its picks passed 45%,
+no better than the route's first model then (Gemma 4 31B), at twice the cost, and it was retired. The
+best router possible with the models compared would pass 98%, against 91% for Claude Haiku alone, the
+route's first model now (docs/phase-3-results.md). A learned policy is the next candidate.
 
-To see what the shadow policy would have done:
+To see what a shadow policy would have done:
 
 ```bash
 bash ~/Switchyard/deploy/mac/warehouse.sh run
@@ -146,7 +147,9 @@ policy is judged by how much of that gap it closes, and at what score.
 How the numbers are made:
 - **Like with like:** everything is over the prompts every model has a settled answer for.
 - **Recorded answers:** the answers Ensemble got in production cost nothing in the comparison, so
-  their cost is estimated from their length and the prompt's size, and marked.
+  their cost is what the ledger recorded for each sampled call, which `evals.sh policies` takes from
+  the warehouse. Where the warehouse has no figure, the cost is estimated from the answer's length and
+  the prompt's size, and marked.
 - **Missing features:** the samples keep no record of whether a request streamed or brought tools,
   so a policy sees neither here.
 - **Picks outside the comparison:** a policy that picks a model the comparison did not grade is

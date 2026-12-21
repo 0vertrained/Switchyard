@@ -68,18 +68,10 @@ routes:
     targets:
       - {provider: anthropic, model: claude-haiku-5-5}
       - {provider: ollama-cloud, model: deepseek-v4.1-flash}
-    # Asked on every request what it would pick, and recorded beside what the route did: it
-    # changes nothing (docs/router.md). warehouse.sh's shadow_picks table shows what it would
-    # have cost, and the eval comparisons whether its picks answer better.
-    shadow: hard-roles
-
-policies:
-  # A first policy, to try the machinery on: the roles whose prompts are longest and whose
-  # mistakes cost most go to a stronger coding model, the rest stay on the route's own.
-  hard-roles:
-    rules:
-      - when: {task: ["ensemble.security.*", "ensemble.tech_lead.defect_report"]}
-        target: {provider: ollama-cloud, model: kimi-k2.7-code}
+    # A policy can run here in shadow, asked on every request and never followed, or as a
+    # canary (docs/router.md). None does: the first, hard-roles (security reviews and defect
+    # reports to Kimi K2.7 Code), ran in shadow on December 20 and 21, 2026, and was retired
+    # when scored offline its picks answered no better than the route's own.
 
 pricing:
   "ollama-cloud/gemma4:31b": {input_per_mtok: 0.14, output_per_mtok: 0.40}
