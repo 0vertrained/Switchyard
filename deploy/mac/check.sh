@@ -96,8 +96,10 @@ if [ -z "$TS" ]; then
   fix "Tailscale's command was not found. Install Tailscale and sign in."
 else
   IP="$(ts ip -4 2> /dev/null | head -n 1 || true)"
-  if [ -z "$IP" ]; then
-    fix "Tailscale is not connected on this Mac. Open Tailscale and connect."
+  # A stopped Tailscale still gives its last address, so ask whether it is running too.
+  state="$(ts status 2> /dev/null || true)"
+  if [ -z "$IP" ] || grep -q "^Tailscale is stopped" <<< "$state"; then
+    fix "Tailscale is off on this Mac, so Ensemble's server cannot reach Switchyard. Open Tailscale and connect."
   else
     served="$(ts serve status 2> /dev/null || true)"
     if grep -qE -- "tcp://[^ ]+:$TAILNET_PORT" <<< "$served" && grep -qF -- "|--> tcp://127.0.0.1:$LOCAL_PORT" <<< "$served"; then
