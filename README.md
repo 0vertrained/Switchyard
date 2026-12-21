@@ -8,7 +8,7 @@ a cost ledger, traces) and records what each request needed, so a later phase ca
 learn to send easy requests to cheap models and hard ones to strong models, and prove
 it with evaluations rather than guesses.
 
-**Status: Phases 1, 2, 3, 5 and 7 of 8 are done, and 4 and 6 are under way.** The gateway runs,
+**Status: Phases 1 to 7 of 8 are done; the write-up of their results is the last.** The gateway runs,
 fails over, enforces limits and budgets, and keeps a ledger that matches provider usage exactly under
 a failure drill. [Ensemble](https://github.com/0vertrained/Ensemble), an agent team harness, sends
 its model calls through it, each one tagged with the agent role and run it is for.
@@ -21,15 +21,14 @@ its model calls through it, each one tagged with the agent role and run it is fo
 
   On Ensemble's own prompts, Claude Haiku 5.5 passed 91% and Ollama Cloud's Gemma 4 31B, Ensemble's
   default, 45%, so Ensemble's route now tries Haiku first ([results](docs/phase-3-results.md)).
-- **Phase 4, the warehouse,** loads the request logs, eval results and hand grades, models them with
-  dbt and checks them against the ledger, every hour. It runs on DuckDB; BigQuery is written and
-  waits on a project.
+- **Phase 4, the warehouse,** loads the request logs, eval results and hand grades every hour, models
+  them with dbt, and checks them against the ledger, on DuckDB on the Mac or on BigQuery.
 - **Phase 5, the router,** runs policies in shadow and as guarded canaries, scores them offline on
   graded answers, and learns one from them. On Ensemble's traffic the learned policy is Claude Haiku
   for every role: no cheaper model came close on any, so the route stays as it is.
-- **Phase 6** has its objectives, error budgets and alerts running on the local stack. Terraform
-  and a GKE Autopilot deployment, to measure capacity at one, two and four replicas for a day, are
-  written and checked without a project ([docs/gke.md](docs/gke.md)); they run once there is one.
+- **Phase 6** runs two objectives with burn-rate alerts, and spent a day on GKE Autopilot, made with
+  Terraform: a half-vCPU replica carries about 100 requests a second, capacity grows with replicas,
+  and the ledger matched the providers to the request in every run ([results](docs/phase-6-results.md)).
 - **Phase 7, a model on a home GPU,** was built and tried on one RTX 3090. It works, but on one card
   it is slower than the cloud and no cheaper a token, so it is not kept running.
 
@@ -79,18 +78,31 @@ flowchart LR
 
     subgraph gateway["Gateway (FastAPI, one process per replica)"]
         auth["Key check<br/>cached, fails closed"] --> admit["Rate limit<br/>daily budget"]
-        admit --> route["Route<br/>(static policy)"]
+        admit --> route["Route, with policies<br/>in shadow or as a guarded canary"]
         route --> attempt["Retries, fallback<br/>circuit breakers"]
     end
 
-    attempt --> pa["Provider A"]
-    attempt --> pb["Provider B"]
+    attempt --> pa["Anthropic"]
+    attempt --> pb["Ollama Cloud,<br/>OpenAI-compatible APIs"]
     gateway -->|"batched every 1 s"| pg[("PostgreSQL<br/>keys, ledger, audit,<br/>opt-in samples")]
-    gateway -->|"every 60 s"| parquet[["Parquet request logs<br/>date= / hour="]]
-    gateway -->|OTLP| otel["OTel Collector"] --> jaeger["Jaeger"]
-    prometheus["Prometheus"] -->|"scrape /metrics"| gateway
-    grafana["Grafana"] --> prometheus
+    gateway -->|"every 60 s"| parquet[["Parquet request logs"]]
+    prometheus["Prometheus<br/>objectives, burn-rate alerts"] -->|"scrape /metrics"| gateway
+
+    subgraph evals["Eval engine (Temporal)"]
+        sample["Samples of real calls"] --> answer["Candidate models answer"]
+        answer --> judge["Two judges, a person<br/>where they disagree"]
+    end
+    pg --> sample
+    answer -->|"through the gateway"| gateway
+    judge --> learn["Learned routing policy,<br/>scored offline"] --> route
+
+    parquet --> wh[("Warehouse: dbt on<br/>DuckDB or BigQuery")]
+    judge --> wh
+    wh -.->|"reconciled against"| pg
 ```
+
+The same gateway runs on one Mac in front of Ensemble, and on GKE Autopilot, from Terraform, for
+measuring capacity ([docs/gke.md](docs/gke.md)).
 
 Nothing on the request path waits on the database. Keys, rate limits and budgets are
 checked in memory and refreshed every few seconds; ledger writes are batched. The
@@ -176,6 +188,7 @@ backup service, and the gateway's ledger matched the run's own log exactly: 11 c
 - [GKE Autopilot for a day](docs/gke.md): Terraform, the stack on Kubernetes, the drill at one, two and four replicas, BigQuery, costs and teardown
 - [Phase 1 results](docs/phase-1-results.md): the drills, their numbers and what they caught
 - [Phase 3 results](docs/phase-3-results.md): two judges against a person, models compared on Ensemble's prompts, and what the first runs got wrong
+- [Phase 6 results](docs/phase-6-results.md): the drill on GKE at one, two and four replicas, a probe that turned load into restarts, and BigQuery reconciled to the request
 - [Security and privacy](docs/security-and-privacy.md): what is protected today and what is not yet
 - [Architecture decisions](docs/adr): why the gateway is built this way
 
@@ -208,9 +221,9 @@ docs/                 architecture decisions, local stack guide, results
 | 1 | Gateway: routing, fallback, limits, budgets, ledger, telemetry | Done |
 | 2 | Real workloads through the gateway (Ensemble, an agent harness) | Done |
 | 3 | Evaluation engine on Temporal: datasets, judges, regression gates | Done ([results](docs/phase-3-results.md)) |
-| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Done on DuckDB, loaded hourly (ADR 0009); BigQuery written, first load with the cloud project |
+| 4 | Warehouse: Parquet logs into BigQuery, modelled with dbt | Done: DuckDB hourly on the Mac, BigQuery from the Mac and from GKE, reconciled with the ledger (ADR 0009) |
 | 5 | Learned router with shadow mode and canary rollout | Done: built and evaluated; on this traffic the learned policy is the best single model ([findings](docs/router.md)) |
-| 6 | Terraform, GKE Autopilot, SLOs and error budgets | In progress: SLOs, budgets and alerts locally (ADR 0012); GKE written and checked offline (ADR 0013), waits on a project |
+| 6 | Terraform, GKE Autopilot, SLOs and error budgets | Done: objectives and alerts (ADR 0012), a day on GKE Autopilot from Terraform (ADR 0013, [results](docs/phase-6-results.md)) |
 | 7 | Self-hosted tier: a model on a home GPU over Tailscale (llama.cpp, ADR 0010) | Done: built, measured and retired ([findings](docs/home-gpu.md)) |
 | 8 | Write-up: cost and quality results | Planned |
 

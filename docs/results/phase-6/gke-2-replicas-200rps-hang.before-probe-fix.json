@@ -1,0 +1,1 @@
+{"crashed": true, "reason": "the gateway was restarted by its liveness probe under load, so the drill lost its connections and wrote no report"}

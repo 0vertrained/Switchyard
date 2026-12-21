@@ -1,16 +1,16 @@
 # kubectl top pods, halfway through the drill's outage phase
 NAME                       CPU(cores)   MEMORY(bytes)   
-fake-a-76d5587d59-qms2m    4m           48Mi            
-fake-b-5f7cbbbbbc-slddj    2m           50Mi            
-gateway-597fb9877b-4h9c2   4m           151Mi           
-gateway-597fb9877b-589xc   4m           111Mi           
-postgres-0                 20m          74Mi            
+fake-a-d5fb4db99-sbspt     2m           39Mi            
+fake-b-67bb9cd467-p7wz7    2m           38Mi            
+gateway-7dbc474cd7-gbzz9   7m           139Mi           
+gateway-7dbc474cd7-prjm4   4m           99Mi            
+postgres-0                 34m          111Mi           
 
 # kubectl get pods -o wide
-NAME                       READY   STATUS    RESTARTS      AGE    IP            NODE                                        NOMINATED NODE   READINESS GATES
-drill-dc2zd                1/1     Running   0             26s    10.14.0.25    gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
-fake-a-76d5587d59-qms2m    1/1     Running   0             12m    10.14.0.3     gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
-fake-b-5f7cbbbbbc-slddj    1/1     Running   0             12m    10.14.0.4     gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
-gateway-597fb9877b-4h9c2   1/2     Running   3 (79s ago)   12m    10.14.0.18    gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
-gateway-597fb9877b-589xc   1/2     Running   0             4m9s   10.14.0.135   gk3-switchyard-nap-14inl4i5-cb48eb09-578l   <none>           <none>
-postgres-0                 1/1     Running   0             12m    10.14.0.23    gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+NAME                       READY   STATUS    RESTARTS   AGE     IP           NODE                                        NOMINATED NODE   READINESS GATES
+drill-tlsjv                1/1     Running   0          26s     10.14.0.40   gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+fake-a-d5fb4db99-sbspt     1/1     Running   0          6m38s   10.14.0.35   gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+fake-b-67bb9cd467-p7wz7    1/1     Running   0          7m6s    10.14.0.33   gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+gateway-7dbc474cd7-gbzz9   2/2     Running   0          6m44s   10.14.1.8    gk3-switchyard-nap-14inl4i5-1fc8caa9-v4d2   <none>           <none>
+gateway-7dbc474cd7-prjm4   2/2     Running   0          2m51s   10.14.0.38   gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>
+postgres-0                 1/1     Running   0          30m     10.14.0.23   gk3-switchyard-nap-14inl4i5-6624048f-4bmh   <none>           <none>

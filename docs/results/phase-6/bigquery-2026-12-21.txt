@@ -1,0 +1,105 @@
+Loaded 86654 requests from 57 new request-log files, 0 eval runs (0 results), and 0 hand grades from 0 suites.
+07:32:51  Running with dbt=1.12.8
+07:32:52  Registered adapter: bigquery=1.12.5
+07:32:53  Unable to do partial parsing because saved manifest not found. Starting full parse.
+07:32:56  Found 15 models, 23 data tests, 4 sources, 569 macros
+07:32:56  
+07:32:56  Concurrency: 4 threads (target='bigquery')
+07:32:56  
+07:32:57  2 of 38 START sql view model switchyard_staging.stg_eval_runs .................. [RUN]
+07:32:57  3 of 38 START sql view model switchyard_staging.stg_grades ..................... [RUN]
+07:32:57  1 of 38 START sql view model switchyard_staging.stg_eval_results ............... [RUN]
+07:32:57  4 of 38 START sql view model switchyard_staging.stg_requests ................... [RUN]
+07:32:58  3 of 38 OK created sql view model switchyard_staging.stg_grades ................ [CREATE VIEW (0 processed) in 0.74s]
+07:32:58  2 of 38 OK created sql view model switchyard_staging.stg_eval_runs ............. [CREATE VIEW (0 processed) in 0.74s]
+07:32:58  5 of 38 START test not_null_stg_grades_item_id ................................. [RUN]
+07:32:58  6 of 38 START test not_null_stg_eval_runs_run_id ............................... [RUN]
+07:32:58  1 of 38 OK created sql view model switchyard_staging.stg_eval_results .......... [CREATE VIEW (0 processed) in 0.78s]
+07:32:58  7 of 38 START test unique_stg_eval_runs_run_id ................................. [RUN]
+07:32:59  6 of 38 PASS not_null_stg_eval_runs_run_id ..................................... [PASS in 0.92s]
+07:32:59  8 of 38 START test accepted_values_stg_eval_results_status__answered__failed__not_run  [RUN]
+07:32:59  7 of 38 PASS unique_stg_eval_runs_run_id ....................................... [PASS in 0.89s]
+07:32:59  9 of 38 START test assert_scores_in_range ...................................... [RUN]
+07:32:59  5 of 38 PASS not_null_stg_grades_item_id ....................................... [PASS in 1.24s]
+07:32:59  10 of 38 START test not_null_stg_eval_results_run_id ........................... [RUN]
+07:33:00  9 of 38 PASS assert_scores_in_range ............................................ [PASS in 0.92s]
+07:33:00  8 of 38 PASS accepted_values_stg_eval_results_status__answered__failed__not_run  [PASS in 1.20s]
+07:33:00  10 of 38 PASS not_null_stg_eval_results_run_id ................................. [PASS in 0.91s]
+07:33:00  11 of 38 START sql table model switchyard_marts.eval_model_scores .............. [RUN]
+07:33:00  12 of 38 START sql table model switchyard_marts.request_grades ................. [RUN]
+07:33:00  4 of 38 OK created sql view model switchyard_staging.stg_requests .............. [CREATE VIEW (0 processed) in 3.19s]
+07:33:00  13 of 38 START test accepted_values_stg_requests_outcome__ok__error__stream_error__client_cancelled  [RUN]
+07:33:00  14 of 38 START test not_null_stg_requests_cost_usd ............................. [RUN]
+07:33:01  13 of 38 PASS accepted_values_stg_requests_outcome__ok__error__stream_error__client_cancelled  [PASS in 0.94s]
+07:33:01  15 of 38 START test not_null_stg_requests_day .................................. [RUN]
+07:33:01  14 of 38 PASS not_null_stg_requests_cost_usd ................................... [PASS in 0.95s]
+07:33:01  16 of 38 START test not_null_stg_requests_outcome .............................. [RUN]
+07:33:02  15 of 38 PASS not_null_stg_requests_day ........................................ [PASS in 0.81s]
+07:33:02  17 of 38 START test not_null_stg_requests_request_id ........................... [RUN]
+07:33:02  16 of 38 PASS not_null_stg_requests_outcome .................................... [PASS in 0.94s]
+07:33:02  18 of 38 START test unique_stg_requests_request_id ............................. [RUN]
+07:33:02  12 of 38 OK created sql table model switchyard_marts.request_grades ............ [CREATE TABLE (0.0 rows, 0 processed) in 2.30s]
+07:33:02  19 of 38 START test not_null_request_grades_score .............................. [RUN]
+07:33:03  11 of 38 OK created sql table model switchyard_marts.eval_model_scores ......... [CREATE TABLE (0.0 rows, 0 processed) in 2.49s]
+07:33:03  19 of 38 PASS not_null_request_grades_score .................................... [PASS in 0.74s]
+07:33:03  17 of 38 PASS not_null_stg_requests_request_id ................................. [PASS in 1.03s]
+07:33:03  18 of 38 PASS unique_stg_requests_request_id ................................... [PASS in 0.95s]
+07:33:03  20 of 38 START sql table model switchyard_marts.fct_requests ................... [RUN]
+07:33:06  20 of 38 OK created sql table model switchyard_marts.fct_requests .............. [CREATE TABLE (86.7k rows, 31.3 MiB processed) in 2.85s]
+07:33:06  21 of 38 START test assert_no_cost_without_a_bill .............................. [RUN]
+07:33:06  22 of 38 START test not_null_fct_requests_request_id ........................... [RUN]
+07:33:06  23 of 38 START test unique_fct_requests_request_id ............................. [RUN]
+07:33:07  22 of 38 PASS not_null_fct_requests_request_id ................................. [PASS in 0.75s]
+07:33:07  21 of 38 PASS assert_no_cost_without_a_bill .................................... [PASS in 0.76s]
+07:33:07  23 of 38 PASS unique_fct_requests_request_id ................................... [PASS in 0.87s]
+07:33:07  24 of 38 START sql table model switchyard_marts.canary_arms .................... [RUN]
+07:33:07  26 of 38 START sql table model switchyard_marts.graded_requests ................ [RUN]
+07:33:07  27 of 38 START sql table model switchyard_marts.provider_health ................ [RUN]
+07:33:07  25 of 38 START sql table model switchyard_marts.daily_spend .................... [RUN]
+07:33:09  27 of 38 OK created sql table model switchyard_marts.provider_health ........... [CREATE TABLE (3.0 rows, 3.8 MiB processed) in 1.61s]
+07:33:09  28 of 38 START sql table model switchyard_marts.sessions ....................... [RUN]
+07:33:09  26 of 38 OK created sql table model switchyard_marts.graded_requests ........... [CREATE TABLE (0.0 rows, 9.7 MiB processed) in 1.85s]
+07:33:09  29 of 38 START sql table model switchyard_marts.shadow_picks ................... [RUN]
+07:33:09  24 of 38 OK created sql table model switchyard_marts.canary_arms ............... [CREATE TABLE (0.0 rows, 0 processed) in 1.88s]
+07:33:09  30 of 38 START sql table model switchyard_marts.task_daily ..................... [RUN]
+07:33:09  25 of 38 OK created sql table model switchyard_marts.daily_spend ............... [CREATE TABLE (49.0 rows, 6.6 MiB processed) in 1.95s]
+07:33:09  31 of 38 START test not_null_graded_requests_request_id ........................ [RUN]
+07:33:10  31 of 38 PASS not_null_graded_requests_request_id .............................. [PASS in 0.72s]
+07:33:10  32 of 38 START test unique_graded_requests_request_id .......................... [RUN]
+07:33:10  32 of 38 PASS unique_graded_requests_request_id ................................ [PASS in 0.69s]
+07:33:10  33 of 38 START test accepted_values_canary_arms_arm__canary__static ............ [RUN]
+07:33:11  30 of 38 OK created sql table model switchyard_marts.task_daily ................ [CREATE TABLE (1.0 rows, 4.5 MiB processed) in 1.55s]
+07:33:11  34 of 38 START test assert_spend_adds_up ....................................... [RUN]
+07:33:11  29 of 38 OK created sql table model switchyard_marts.shadow_picks .............. [CREATE TABLE (0.0 rows, 0 processed) in 2.02s]
+07:33:11  35 of 38 START sql table model switchyard_marts.quality_by_task_model .......... [RUN]
+07:33:11  28 of 38 OK created sql table model switchyard_marts.sessions .................. [CREATE TABLE (0.0 rows, 0 processed) in 2.29s]
+07:33:11  36 of 38 START test not_null_shadow_picks_requests ............................. [RUN]
+07:33:11  34 of 38 PASS assert_spend_adds_up ............................................. [PASS in 0.83s]
+07:33:11  37 of 38 START test not_null_sessions_session .................................. [RUN]
+07:33:11  33 of 38 PASS accepted_values_canary_arms_arm__canary__static .................. [PASS in 0.91s]
+07:33:11  38 of 38 START test unique_sessions_session .................................... [RUN]
+07:33:12  37 of 38 PASS not_null_sessions_session ........................................ [PASS in 0.67s]
+07:33:12  36 of 38 PASS not_null_shadow_picks_requests ................................... [PASS in 1.29s]
+07:33:13  38 of 38 PASS unique_sessions_session .......................................... [PASS in 1.19s]
+07:33:13  35 of 38 OK created sql table model switchyard_marts.quality_by_task_model ..... [CREATE TABLE (0.0 rows, 0 processed) in 1.92s]
+07:33:13  
+07:33:13  Finished running 11 table models, 23 data tests, 4 view models in 0 hours 0 minutes and 16.40 seconds (16.40s).
+07:33:13  
+07:33:13  Completed successfully
+07:33:13  
+07:33:13  Done. PASS=38 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=38
+Requests before 2026-12-21 07:32 UTC: 86654 over 1 days, $2.0864 in the ledger. The warehouse agrees on every day.
+
+Spend by day
+  day         requests  errors  cost $
+  2026-12-21  86654     937     2.0864
+
+Costliest tasks
+  task   requests  cost $  p50 ms
+  drill  86654     2.0864  24.0  
+
+Eval runs
+  (nothing yet)
+
+Quality by task and model (graded traffic)
+  (nothing yet)
