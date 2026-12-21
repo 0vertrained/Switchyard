@@ -65,7 +65,7 @@ from .gate import EXIT_CODES, GateError, Limits, baseline_path, compare, read_ro
 from .gate import report as gate_report
 from .graders import GRADERS
 from .grading import ORDERS, serve
-from .panel import disputed_ids, panel
+from .panel import DISPUTE_RULES, disputed_ids, panel
 from .panel import report as panel_report
 from .report import table
 from .shapes import TASK_QUEUE, RunSpec
@@ -269,12 +269,18 @@ async def _compare_run(args: argparse.Namespace) -> int:
     return 0
 
 
-def _compare(run_id: str) -> int:
+def _compare(run_id: str, disputes: str) -> int:
     if not (activities.run_dir(run_id) / "compare.json").exists():
         print(f"No comparison {run_id}: start one with compare-run.", file=sys.stderr)
         return 1
-    print(comparing.report(comparing.compare(activities.results_root(), run_id)))
+    print(comparing.report(comparing.compare(activities.results_root(), run_id, disputes)))
     return 0
+
+
+DISPUTES_HELP = (
+    "how disputes nobody graded are settled: you (they wait), higher (the higher judge's score, "
+    "which matched hand grades best), or mean"
+)
 
 
 def _score_policies(args: argparse.Namespace) -> int:
@@ -294,6 +300,7 @@ def _score_policies(args: argparse.Namespace) -> int:
             route=args.route,
             policies=args.policy,
             recorded_as=args.recorded_as,
+            disputes=args.disputes,
         )
     except (OSError, ValueError) as err:
         print(f"Cannot score: {err}", file=sys.stderr)
@@ -414,12 +421,14 @@ def main(argv: list[str] | None = None) -> int:
     vs.add_argument("--run-id", help="a comparison to pick up again")
     side = commands.add_parser("compare", help="a comparison's models side by side")
     side.add_argument("run_id")
+    side.add_argument("--disputes", choices=DISPUTE_RULES, default="you", help=DISPUTES_HELP)
     pol = commands.add_parser("score-policies", help="what routing policies would have done")
     pol.add_argument("run_id", help="a comparison's run")
     pol.add_argument("--config", required=True, help="the gateway's routing config (YAML)")
     pol.add_argument("--route", default="ensemble", help="the route the policies would serve")
     pol.add_argument("--policy", action="append", help="a policy to score; by default every one")
     pol.add_argument("--recorded-as", help="the model the suite's recorded answers came from")
+    pol.add_argument("--disputes", choices=DISPUTE_RULES, default="you", help=DISPUTES_HELP)
     keep = commands.add_parser("baseline", help="keep a finished run as its suite's baseline")
     keep.add_argument("run_id")
     gate = commands.add_parser("gate", help="fail if a run does worse than the baseline")
@@ -447,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         args.suite = os.path.abspath(args.suite)
         return asyncio.run(_compare_run(args))
     if args.command == "compare":
-        return _compare(args.run_id)
+        return _compare(args.run_id, args.disputes)
     if args.command == "score-policies":
         return _score_policies(args)
     if args.command == "baseline":

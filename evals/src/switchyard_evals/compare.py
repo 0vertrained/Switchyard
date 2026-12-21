@@ -233,15 +233,16 @@ def _graded(root: Path, suite: str) -> dict[str, int]:
     return hand_scores(read_grades(root / "grades" / f"{suite}.jsonl"))
 
 
-def compare(root: Path, run_id: str) -> dict[str, Any]:
-    """Every model's answers, settled by the panel, beside the suite's recorded answers."""
+def compare(root: Path, run_id: str, disputes: str = "you") -> dict[str, Any]:
+    """Every model's answers, settled by the panel, beside the suite's recorded answers.
+    disputes: how disputes nobody has graded are settled (panel.DISPUTE_RULES)."""
     meta = json.loads((root / run_id / "compare.json").read_text())
     answering = _summary(root, run_id)
     by_model = {m["model"]: m for m in (answering or {}).get("models", [])}
     rows: list[dict[str, Any]] = []
 
     try:
-        runs, result = panel(root, meta["suite"], _graded(root, meta["suite"]))
+        runs, result = panel(root, meta["suite"], _graded(root, meta["suite"]), disputes=disputes)
         spent = sum((_summary(root, r) or {}).get("spent_usd", 0.0) for _, r in runs)
         rows.append(_row("recorded", meta["suite"], result, None, spent, ""))
     except ValueError:
@@ -263,7 +264,11 @@ def compare(root: Path, run_id: str) -> dict[str, Any]:
         result = None
         if not status:
             _, result = panel(
-                root, replay["suite"], _graded(root, replay["suite"]), ",".join(judge_runs)
+                root,
+                replay["suite"],
+                _graded(root, replay["suite"]),
+                ",".join(judge_runs),
+                disputes=disputes,
             )
         spent = sum(s.get("spent_usd", 0.0) for s in summaries if s)
         rows.append(_row(model, replay["suite"], result, answers, spent, status))
@@ -280,6 +285,7 @@ def compare(root: Path, run_id: str) -> dict[str, Any]:
         "judges": meta["judges"],
         "items": len(load_suite(meta["suite_path"]).items),
         "common": len(common),
+        "disputes": disputes,
         "rows": rows,
     }
 
@@ -304,11 +310,27 @@ def _row(
         "judge_cost_usd": judge_spent,
         "judged": result["items"] if result else None,
         "by_you": result["by_you"] if result else None,
+        "by_rule": result["by_rule"] if result else None,
         "waiting": len(result["waiting"]) if result else None,
         "score": result["score"] if result else None,
         "pass": result["pass"] if result else None,
         "settled": result["settled"] if result else {},
     }
+
+
+_RULES = {"higher": "the higher judge's score", "mean": "the judges' mean"}
+
+
+def rule_note(rows: list[dict[str, Any]], rule: str) -> list[str]:
+    """What a report should say about the disputes it settled without a person."""
+    counted = [(r["model"], r.get("by_rule") or 0) for r in rows if r.get("by_rule")]
+    if rule == "you" or not counted:
+        return []
+    each = ", ".join(f"{m.split('/', 1)[-1]} {n}" for m, n in counted)
+    return [
+        f"\nDisputes nobody graded are settled by {_RULES[rule]} ({each}), not by hand.",
+        "A hand grade replaces it: evals.sh grade SUITE --disputed.",
+    ]
 
 
 def report(result: dict[str, Any]) -> str:
@@ -352,6 +374,7 @@ def report(result: dict[str, Any]) -> str:
     for r in result["rows"]:
         if r["failed"]:
             lines.append(f"{r['model']}: {r['failed']} answers failed, such as: {r['first_error']}")
+    lines += rule_note(result["rows"], result.get("disputes", "you"))
     waiting = [r for r in result["rows"] if r["waiting"]]
     if waiting:
         lines.append("\nGrade what the judges disagree on, then run this report again:")

@@ -37,14 +37,17 @@
 #                                                              --concurrency answers asked at once, 1 for a
 #                                                              PC that answers one at a time)
 #   bash ~/Switchyard/deploy/mac/evals.sh grade SUITE-MODEL --disputed  grade one model's disputed answers
-#   bash ~/Switchyard/deploy/mac/evals.sh compare RUN --report    the models side by side, with your grades
+#   bash ~/Switchyard/deploy/mac/evals.sh compare RUN --report [--disputes higher]
+#                                                              the models side by side, with your grades; with
+#                                                              --disputes higher (or mean), disputes you have not
+#                                                              graded are settled by the higher judge (or the mean)
 #   bash ~/Switchyard/deploy/mac/evals.sh compare SUITE --models A,B,C --run-id RUN
 #                                                              pick a comparison up again where it stopped
 #
 # What the gateway's routing policies would have done on a comparison's prompts, scored on its
 # graded answers, beside each model alone and the best any router could do (docs/router.md):
 #
-#   bash ~/Switchyard/deploy/mac/evals.sh policies RUN [--route ensemble]
+#   bash ~/Switchyard/deploy/mac/evals.sh policies RUN [--route ensemble] [--disputes higher]
 #
 # The eval engine's key may spend $5 a day. A batch is sent only if its worst case fits, so a
 # comparison judged in batches needs more for the day it runs, then the $5 again:
@@ -87,6 +90,7 @@ ANSWER_CAP="20.00"
 RUN=""
 CONCURRENCY="2"
 ROUTE="ensemble"
+DISPUTES="you"
 
 ACTION="run"
 case "${1:-}" in
@@ -123,6 +127,7 @@ while [ $# -gt 0 ]; do
     --answer-cap) ANSWER_CAP="${2:?--answer-cap needs dollars}"; shift ;;
     --concurrency) CONCURRENCY="${2:?--concurrency needs a number}"; shift ;;
     --route) ROUTE="${2:?--route needs a route name}"; shift ;;
+    --disputes) DISPUTES="${2:?--disputes needs you, higher or mean}"; shift ;;
     --run-id) RUN="${2:?--run-id needs the run id of a comparison}"; shift ;;
     --judge) JUDGE="${2:?--judge needs a model}"; shift ;;
     --limit) LIMIT="${2:?--limit needs a number}"; shift ;;
@@ -132,7 +137,7 @@ while [ $# -gt 0 ]; do
     --disputed) DISPUTED="--disputed" ;;
     --report) REPORT_ONLY=yes ;;
     --batch) BATCH="--batch" ;;
-    -h | --help) sed -n '2,67p' "$HERE/evals.sh"; exit 0 ;;
+    -h | --help) sed -n '2,70p' "$HERE/evals.sh"; exit 0 ;;
     *) echo "Unknown option: $1. Try --help." >&2; exit 2 ;;
   esac
   shift
@@ -310,7 +315,7 @@ case "$ACTION" in
     if [ -n "$REPORT_ONLY" ]; then
       [ -n "$SUITE" ] || { echo "Name the comparison's run, such as ensemble-20261220-20261221-100000-ab12." >&2; exit 2; }
       compose build --quiet evals
-      compose run --rm --no-deps -T evals switchyard-evals compare "$SUITE"
+      compose run --rm --no-deps -T evals switchyard-evals compare "$SUITE" --disputes "$DISPUTES"
       exit $?
     fi
     path="$(suite_path)"
@@ -339,7 +344,7 @@ case "$ACTION" in
     config="$(env_get SWITCHYARD_CONFIG)"
     compose build --quiet evals
     compose run --rm --no-deps -T evals switchyard-evals score-policies "$SUITE" \
-      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE"
+      --config "/app/config/${config:-ensemble.yaml}" --route "$ROUTE" --disputes "$DISPUTES"
     ;;
 
   agreement)

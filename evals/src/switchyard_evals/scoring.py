@@ -35,7 +35,7 @@ from switchyard_gateway.config import GatewayConfig
 from switchyard_gateway.policy import Features, choose, features_of
 from switchyard_gateway.tokens import estimate_tokens
 
-from .compare import compare
+from .compare import compare, rule_note
 from .graders import PASS_SCORE
 from .suites import load_suite
 
@@ -132,6 +132,7 @@ def score_comparison(
     route: str,
     policies: list[str] | None = None,
     recorded_as: str | None = None,
+    disputes: str = "you",
 ) -> dict[str, Any]:
     if route not in config.routes:
         raise ValueError(f"the config has no route {route!r}")
@@ -139,7 +140,7 @@ def score_comparison(
     unknown = [n for n in names if n not in config.policies]
     if unknown:
         raise ValueError(f"the config has no policy {unknown[0]!r}")
-    compared = compare(root, run_id)
+    compared = compare(root, run_id, disputes)
     meta = json.loads((root / run_id / "compare.json").read_text())
     suite = load_suite(meta["suite_path"])
     features = {
@@ -179,7 +180,12 @@ def score_comparison(
     if len(answers) < 2:
         raise ValueError("fewer than two models have settled answers to compare")
     result = score(answers, features, config, route, names)
-    result.update(run_id=run_id, suite=compared["suite"], judges=compared["judges"])
+    result.update(
+        run_id=run_id,
+        suite=compared["suite"],
+        judges=compared["judges"],
+        dispute_note=rule_note(compared["rows"], disputes),
+    )
     return result
 
 
@@ -226,4 +232,5 @@ def report(result: dict[str, Any]) -> str:
     lines.append(f"    cheapest passing answer per prompt: {mix}")
     if any(r["estimated"] for r in rows):
         lines.append("\n* includes recorded answers, whose cost is estimated from their length.")
+    lines += result.get("dispute_note", [])
     return "\n".join(lines)

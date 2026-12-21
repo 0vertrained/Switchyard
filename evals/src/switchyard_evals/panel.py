@@ -79,13 +79,28 @@ def disputed(first: dict[str, int], second: dict[str, int], gap: int = GAP) -> l
     return sorted(both, key=lambda i: (-abs(first[i] - second[i]), i))
 
 
+# How a disputed item nobody has graded by hand is settled: "you", it waits for a person;
+# "higher", the higher judge's score; "mean", the judges' mean. On the 22 disputes first graded
+# by hand (Ensemble's answers, December 2026), the higher judge's score had the person's pass or
+# fail 19 times and the mean twice: the person passed 19, the mean would have passed 1.
+DISPUTE_RULES = ("you", "higher", "mean")
+
+
 def settle(
-    first: dict[str, int], second: dict[str, int], human: dict[str, int], gap: int = GAP
+    first: dict[str, int],
+    second: dict[str, int],
+    human: dict[str, int],
+    gap: int = GAP,
+    disputes: str = "you",
 ) -> dict[str, Any]:
-    """Every item both judges scored, settled by the judges, by the person, or waiting."""
+    """Every item both judges scored, settled by the judges, by the person, by the dispute rule,
+    or waiting. A hand grade always wins over the rule."""
+    if disputes not in DISPUTE_RULES:
+        raise ValueError(f"disputes are settled by one of {', '.join(DISPUTE_RULES)}")
     both = sorted(set(first) & set(second))
     by_judges: dict[str, float] = {}
     by_you: dict[str, int] = {}
+    by_rule: dict[str, float] = {}
     waiting: list[str] = []
     sided = {"first": 0, "second": 0, "neither": 0}
     for i in both:
@@ -100,29 +115,40 @@ def settle(
                 sided["second"] += 1
             else:
                 sided["neither"] += 1
+        elif disputes == "higher":
+            by_rule[i] = max(a, b)
+        elif disputes == "mean":
+            by_rule[i] = (a + b) / 2
         else:
             waiting.append(i)
-    settled = list(by_judges.values()) + list(by_you.values())
+    settled = list(by_judges.values()) + list(by_you.values()) + list(by_rule.values())
     return {
         "items": len(both),
         "by_judges": len(by_judges),
         "by_you": len(by_you),
+        "by_rule": len(by_rule),
+        "rule": disputes,
         "waiting": waiting,
         "sided": sided,
         "score": statistics.fmean((s - 1) / 4 for s in settled) if settled else None,
         "pass": sum(s >= PASS_SCORE for s in settled) / len(settled) if settled else None,
         "judges": agreement(first, second),
         # Each settled answer's score, 1 to 5, for comparing models item by item.
-        "settled": {**by_judges, **by_you},
+        "settled": {**by_judges, **by_you, **by_rule},
     }
 
 
 def panel(
-    root: Path, suite: str, human: dict[str, int], given: str | None = None, gap: int = GAP
+    root: Path,
+    suite: str,
+    human: dict[str, int],
+    given: str | None = None,
+    gap: int = GAP,
+    disputes: str = "you",
 ) -> tuple[list[tuple[str, str]], dict[str, Any]]:
     runs = pick_runs(root, suite, given)
     first, second = (judge_scores(root / run_id / "results.parquet") for _, run_id in runs)
-    return runs, settle(first, second, human, gap)
+    return runs, settle(first, second, human, gap, disputes)
 
 
 def disputed_ids(root: Path, suite: str, given: str | None = None, gap: int = GAP) -> list[str]:

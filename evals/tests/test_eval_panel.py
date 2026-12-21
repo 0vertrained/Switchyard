@@ -47,6 +47,25 @@ def test_answers_are_settled_by_the_judges_by_you_or_wait() -> None:
     assert "1 disputed answers wait" in report([("A", "r1"), ("B", "r2")], result)
 
 
+@pytest.mark.parametrize(
+    ("rule", "settled", "passed"),
+    [("higher", {"split": 4, "far": 5}, 1.0), ("mean", {"split": 3.5, "far": 3.0}, 0.0)],
+)
+def test_a_rule_can_settle_the_disputes_nobody_graded(
+    rule: str, settled: dict[str, float], passed: float
+) -> None:
+    first = {"agree": 5, "split": 3, "far": 1, "graded": 2}
+    second = {"agree": 5, "split": 4, "far": 5, "graded": 5}
+    result = settle(first, second, human={"graded": 2}, disputes=rule)
+    assert result["waiting"] == [] and result["by_rule"] == 2 and result["rule"] == rule
+    assert {i: result["settled"][i] for i in ("split", "far")} == settled
+    assert result["settled"]["graded"] == 2, "a hand grade wins over the rule"
+    assert result["settled"]["agree"] == 5
+    assert result["pass"] == pytest.approx((1 + 2 * passed) / 4)
+    with pytest.raises(ValueError, match="one of you, higher, mean"):
+        settle(first, second, human={}, disputes="coin")
+
+
 def test_the_newest_run_of_each_of_two_judges_is_compared(tmp_path: Path) -> None:
     _run(tmp_path, "s-20261219-1000-aaaa", "s", "sonnet", {"x": 1})
     _run(tmp_path, "s-20261219-1100-bbbb", "s", "sonnet", {"x": 4})

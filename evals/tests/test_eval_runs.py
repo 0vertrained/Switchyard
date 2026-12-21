@@ -413,6 +413,11 @@ async def test_models_are_compared_on_the_same_answers_by_both_judges(
     assert rows["wrong"]["waiting"] == 0 and rows["wrong"]["score"] == 0.25
     assert rows["wrong"]["pass"] == 0.0 and result["common"] == 1
     assert "evals.sh grade arith-right-1 --disputed" in comparing.report(result)
+    higher = comparing.compare(results, "arith-cmp", disputes="higher")
+    by_higher = next(r for r in higher["rows"] if r["model"] == "right-1")
+    assert by_higher["waiting"] == 0 and by_higher["by_rule"] == 5 and by_higher["pass"] == 1.0
+    text = comparing.report(higher)
+    assert "settled by the higher judge's score (right-1 5)" in text and "Grade what" not in text
 
     # You grade the five; the comparison, run again, settles them and pays for nothing new.
     grades = results / "grades" / "arith-right-1.jsonl"

@@ -216,6 +216,11 @@ cost; what judging them cost; and its median latency.
 - The runs go on in Temporal if the command stops (a closed terminal, a sleeping Mac). The command prints
   the comparison's run id first; the same command with `--run-id RUN` picks up where it stopped, paying
   again for nothing. `compare RUN --report` reports at any point, from what is in the runs' folders.
+- Disputes you have not graded can be settled by a rule instead of waiting: `--disputes higher`
+  (the higher judge's score) or `--disputes mean`, on `compare RUN --report` and `policies RUN`.
+  The report says how many each rule settled, and a hand grade always replaces it. Prefer higher:
+  on the 22 disputes first graded by hand, it had the person's pass or fail 19 times, the mean twice
+  (the person passed 19; the mean would have passed 1).
 - `evals.sh policies RUN` scores the gateway's routing policies on a comparison's graded answers,
   beside each model alone and the best possible router (docs/router.md).
 - The warehouse keeps replays apart from the requests they were sampled from: `request_grades` and
