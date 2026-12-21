@@ -172,7 +172,8 @@ def gather(
     """The settled answers and costs of every model in the comparisons named, which must all be
     of the same suite: the recorded answers once, and each other model from its own run."""
     answers: dict[str, Answers] = {}
-    suite_name, judges, notes = "", [], []
+    suite_name, judges = "", []
+    rows: dict[str, dict[str, Any]] = {}  # every model's row, once, for the dispute note
     features: dict[str, Features] = {}
     for run_id in run_ids:
         compared = compare(root, run_id, disputes)
@@ -191,7 +192,8 @@ def gather(
         for r in results:
             if r["status"] == "answered":
                 counted.setdefault(r["model"], {})[r["item_id"]] = r
-        notes += [n for n in rule_note(compared["rows"], disputes) if n not in notes]
+        for row in compared["rows"]:
+            rows.setdefault(row["model"], row)
         for row in compared["rows"]:
             if not row["settled"]:
                 continue
@@ -211,7 +213,8 @@ def gather(
                 answers[row["model"]] = Answers(row["model"], row["settled"], costs)
     if len(answers) < 2:
         raise ValueError("fewer than two models have settled answers to compare")
-    return Gathered(suite_name, judges, list(answers.values()), features, notes)
+    note = rule_note(list(rows.values()), disputes)
+    return Gathered(suite_name, judges, list(answers.values()), features, note)
 
 
 def score_comparison(

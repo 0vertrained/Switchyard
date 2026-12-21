@@ -47,7 +47,8 @@ of Ensemble's own prompts graded by two judges, Haiku's answers passed 91% and t
 Ensemble's default model, 45%, at about $0.0035 and $0.0017 a call (docs/evals.md). When Anthropic cannot
 answer, or `ANTHROPIC_API_KEY` is not set, the route answers from Ollama. Until December 21, 2026 the route
 tried `gemma4:31b` first and Haiku behind it; `deepseek-v4.1-flash`, a coding model at $0.30 in and $1.20
-out, then replaced Gemma, on published benchmarks, before being graded on Ensemble's prompts.
+out, then replaced Gemma. Graded after, it passed 65% of the prompts it answered to Haiku's 94% and Gemma's
+43%, and asked to call tools on 54 of the 142 rather than answer (docs/router.md).
 
 ```bash
 SWITCHYARD_CONFIG=ensemble.yaml OLLAMA_API_KEY=your-ollama-key make up

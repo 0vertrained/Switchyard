@@ -179,8 +179,36 @@ It also gives each model alone and the best possible router.
 **What comes out:** the policy is written to `data/evals/learned-policy.yaml` as rules for the gateway,
 one per role whose pick is not the default, ready to run in shadow (above) and then as a canary.
 
-## Still to come in this phase
+## What learning found on Ensemble's traffic
 
-- Running a learned policy in shadow and as a canary, if one does better than the route's own models.
+Five models answered the 142 prompts of `ensemble-20261220` (docs/phase-3-results.md). DeepSeek V4.1
+Flash, graded after the others, replied to 54 of them only by asking to call tools, such as reading a
+file first, and those are counted apart. On the 82 prompts every model answered, both judges grading and
+the higher judge settling disputes:
+
+| | Pass | Cost a prompt |
+|---|---|---|
+| Claude Haiku 5.5 | 94% | $0.0037 |
+| GLM 5.4 | 71% | $0.055 |
+| Kimi K2.7 Code | 70% | $0.022 |
+| DeepSeek V4.1 Flash | 65% | $0.0061 |
+| Gemma 4 31B | 43% | $0.0018 |
+| The best router possible, prompt by prompt | 100% | $0.0041 |
+| The learned policy, on prompts it did not see | 94% | $0.0037 |
+
+**The learned policy is Haiku for every role, with no rules.** At any tolerance from 0 to 10 points, no
+cheaper model came near Haiku's pass rate on any agent role. The best router possible would pass every
+prompt for about a tenth more, mostly by sending to Gemma the prompts Gemma gets right. But an agent's
+role and its prompt's size, all the gateway knows before it sends a request, do not say which prompts
+those are. Telling them apart would take signals from the prompt itself, and many more graded examples
+than 82 to learn them from without fooling itself.
+
+**So the route stays as it is:** Haiku first, and DeepSeek V4.1 Flash behind it for when Anthropic cannot
+answer. A canary of a policy that picks the route's own first model every time would test nothing, so
+none was run. The machinery is in place, and tested, for a policy that would do better.
+
+## Still to come
+
+- A policy that learns from the prompt itself, once there are enough graded samples to fit and check one.
 - Grading samples of each canary arm's answers on a schedule, so quality joins errors, latency and cost
   among the guard's numbers.

@@ -13,8 +13,10 @@
 # deploy/mac/setup.sh --anthropic-key asks for it), and Ollama Cloud's deepseek-v4.1-flash when
 # Anthropic cannot answer. On 142 of Ensemble's own prompts graded by two judges (docs/evals.md,
 # December 2026), Haiku's answers passed 91%, and gemma4:31b's, the Ollama model before it, 45%.
-# deepseek-v4.1-flash replaced gemma4:31b on published coding benchmarks and its price; it has not
-# been graded on Ensemble's prompts yet. Without ANTHROPIC_API_KEY, every call goes to Ollama.
+# deepseek-v4.1-flash replaced gemma4:31b as the backup: graded after, it passed 65% of the prompts
+# it answered to Haiku's 94% (gemma4:31b: 43%), and asked to call tools on 54 of 142 instead of
+# answering, which Ensemble's tools answer in production. Without ANTHROPIC_API_KEY, every call goes
+# to Ollama.
 #
 # Prices are per million tokens, as published on December 18, 2026: Ollama's on ollama.com/pricing,
 # Anthropic's on platform.claude.com/docs/en/about-claude/pricing. Both charge less for cached input,
