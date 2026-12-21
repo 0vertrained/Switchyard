@@ -64,7 +64,8 @@ routes:
     canary:
       policy: hard-roles
       share: 0.05
-      guard: {min_requests: 20, window: 200, max_error_rate_rise: 0.05, max_latency_ratio: 1.5, max_cost_ratio: 1.25}
+      guard: {min_requests: 20, window: 200, max_error_rate_rise: 0.05, max_latency_ratio: 1.5,
+              min_latency_rise_s: 0.5, max_cost_ratio: 1.25}
 ```
 
 - **The canary's share** of the route's requests tries the policy's pick first. The route's own
@@ -76,7 +77,8 @@ routes:
 - **The guard** keeps each arm's latest requests (`window`). Once both have at least `min_requests`, it
   switches the canary off when the canary's are worse than the rest of the route's in any of three ways:
   - more failed requests on the gateway's side (status 500 and up), by more than `max_error_rate_rise`
-  - a median latency more than `max_latency_ratio` times the rest's
+  - a median latency more than `max_latency_ratio` times the rest's, and slower by at least
+    `min_latency_rise_s`, so noise on fast requests switches nothing off
   - a mean cost a request more than `max_cost_ratio` times the rest's
 
   The defaults are the values above. Cache hits are left out.

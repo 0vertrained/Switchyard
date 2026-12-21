@@ -111,6 +111,15 @@ def test_the_guard_switches_off_a_canary_that_does_worse(
     assert all(canaries.arm("default", f"req_{n}") == STATIC for n in range(50))
 
 
+def test_the_guard_ignores_a_latency_ratio_on_fast_requests() -> None:
+    canaries = _canaries()
+    _feed(canaries, STATIC, 20, failed=False, latency=0.002, cost=0.01)
+    assert _feed(canaries, CANARY, 20, failed=False, latency=0.009, cost=0.01) is None, (
+        "four times slower, but by 7 ms: noise, not a reason to stop"
+    )
+    assert canaries.is_active("default")
+
+
 def test_the_guard_leaves_a_canary_within_its_limits_and_resume_judges_afresh() -> None:
     canaries = _canaries()
     _feed(canaries, STATIC, 20, failed=False, latency=1.0, cost=0.010)

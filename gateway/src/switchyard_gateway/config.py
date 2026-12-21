@@ -171,6 +171,8 @@ class CanaryGuard(BaseModel):
     window: int = Field(default=200, ge=10)  # the latest requests kept per arm
     max_error_rate_rise: float = Field(default=0.05, ge=0, le=1)
     max_latency_ratio: float = Field(default=1.5, gt=0)  # median latency, canary over the rest
+    # ...and slower by at least this much, so noise on fast requests switches nothing off.
+    min_latency_rise_s: float = Field(default=0.5, ge=0)
     max_cost_ratio: float = Field(default=1.25, gt=0)  # mean cost of a request, the same
 
 

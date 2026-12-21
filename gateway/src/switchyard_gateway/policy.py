@@ -175,7 +175,12 @@ class Canaries:
         if rise > guard.max_error_rate_rise:
             return f"errors: {canary['error_rate']:.0%} against {static['error_rate']:.0%}"
         slow, fast = canary["median_latency_s"], static["median_latency_s"]
-        if slow is not None and fast and slow / fast > guard.max_latency_ratio:
+        if (
+            slow is not None
+            and fast
+            and slow / fast > guard.max_latency_ratio
+            and slow - fast >= guard.min_latency_rise_s
+        ):
             return f"latency: median {slow:.1f} s against {fast:.1f} s"
         dear, cheap = canary["mean_cost_usd"], static["mean_cost_usd"]
         if cheap and dear / cheap > guard.max_cost_ratio:
