@@ -120,10 +120,17 @@ model and those that depend on it.
 
 ## BigQuery
 
-The BigQuery target is written and checked as far as possible without a Google Cloud project. The loader
-is tested against a stand-in for Google's client, and a test compiles every model for BigQuery, with a
-made-up key and without connecting. Once, the compiled SQL was also parsed as BigQuery SQL with sqlglot. It has not yet loaded into or queried a real BigQuery, so the first run against one is
-its real test.
+The BigQuery target ran against a real project on December 21, 2026, from two places:
+
+- **From the Mac,** on its own traffic: 3,363 of the 3,364 requests in the ledger, over four days, and the
+  eval runs ([the output](results/phase-4/bigquery-20261221.txt)). `reconcile` found the missing one. Docker
+  had stopped the gateway before it could write its last request logs; Compose now gives it 45 seconds.
+- **From GKE,** on the drills' traffic: 86,654 requests from 57 files. `reconcile` found the same number of
+  requests and the same cost in the ledger ([the output](results/phase-6/bigquery-2026-12-21.txt)).
+
+In both runs dbt built all 15 models and passed all 23 tests ([phase-6-results.md](phase-6-results.md)). CI
+checks the parts that need no Google Cloud project: the loader against a stand-in for Google's client, and
+every model compiled for BigQuery, with a made-up key and without connecting.
 
 To set it up, you need:
 
@@ -151,7 +158,3 @@ and the request table is partitioned by day. The first time, check that `reconci
 
 On GKE, `deploy/gke/deploy.sh bigquery` does the same with Workload Identity instead of a key file,
 loading the request logs the gateway's replicas wrote to a bucket ([gke.md](gke.md)).
-
-## Still to come in this phase
-
-- The first load into a real BigQuery project, once there is one.

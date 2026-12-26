@@ -78,10 +78,13 @@ the budget pages, the same rate in a quiet hour does not, failures within the bu
 a route falling back, a spent key, a skipped provider and a gateway gone each fire. CI runs it, and
 checks that the dashboards in the repository are what `deploy/local/grafana/dashboard.py` writes.
 
-## Still to come in this phase
+## On GKE
 
-- The same objectives on GKE: `deploy/gke/k8s/slo-rules.yaml` holds them for Google's managed
-  Prometheus, generated from `slo-rules.yml`, and CI runs the tests above against it. They first run
-  with the GKE deployment ([gke.md](gke.md)), once there is a Google Cloud project.
+`deploy/gke/k8s/slo-rules.yaml` holds the same objectives and alerts for Google's managed Prometheus. It is
+generated from `slo-rules.yml`, and CI runs the tests above against it. It was deployed with Switchyard on
+GKE on December 21, 2026, for about an hour ([gke.md](gke.md)). What the rules computed there was not saved.
+
+## Still to come
+
 - Sending alerts somewhere that does not need this Mac awake. On GKE they go to a managed
   Alertmanager, which still needs a receiver.
