@@ -180,36 +180,39 @@ class Batches:
                     {"Retry-After": str(seconds_until_utc_midnight())},
                 )
 
-        try:
-            provider_batch_id = await provider.submit_batch(target.model, bodies)
-        except ProviderError as err:
-            raise _provider_failed(target.provider, err, "take the batch") from None
-        record = BatchRecord(
-            batch_id="batch_" + uuid.uuid4().hex,
-            ts=utcnow(),
-            key_id=key.key_id,
-            team=key.team,
-            task=task_tag(request.headers.get("x-switchyard-task")),
-            session=session_tag(request.headers.get("x-switchyard-session")),
-            route=route,
-            provider=target.provider,
-            model=target.model,
-            provider_batch_id=provider_batch_id,
-            idempotency_key=spec.idempotency_key or "",
-            items=items,
-            estimate_usd=estimate,
-        )
-        try:
-            await gw.store.create_batch(record)
-        except Exception as exc:  # whatever the reason, such as a twin sent at the same moment
-            # A batch the gateway cannot remember is a batch it cannot bill, so stop it.
-            log.error("could not record batch %s, cancelling it: %s", provider_batch_id, exc)
+        # Held from here, before anything is awaited: two batches sent in the same moment must not
+        # both fit in what only one of them can use.
+        with gw.budgets.holding(key.key_id, estimate):
             try:
-                await provider.cancel_batch(provider_batch_id)
-            except ProviderError:
-                log.exception("could not cancel unrecorded batch %s", provider_batch_id)
-            raise _unavailable("the batch could not be recorded, so it was cancelled") from None
-        gw.budgets.reserve(key.key_id, estimate)
+                provider_batch_id = await provider.submit_batch(target.model, bodies)
+            except ProviderError as err:
+                raise _provider_failed(target.provider, err, "take the batch") from None
+            record = BatchRecord(
+                batch_id="batch_" + uuid.uuid4().hex,
+                ts=utcnow(),
+                key_id=key.key_id,
+                team=key.team,
+                task=task_tag(request.headers.get("x-switchyard-task")),
+                session=session_tag(request.headers.get("x-switchyard-session")),
+                route=route,
+                provider=target.provider,
+                model=target.model,
+                provider_batch_id=provider_batch_id,
+                idempotency_key=spec.idempotency_key or "",
+                items=items,
+                estimate_usd=estimate,
+            )
+            try:
+                await gw.store.create_batch(record)
+            except Exception as exc:  # whatever the reason, such as a twin sent at the same moment
+                # A batch the gateway cannot remember is a batch it cannot bill, so stop it.
+                log.error("could not record batch %s, cancelling it: %s", provider_batch_id, exc)
+                try:
+                    await provider.cancel_batch(provider_batch_id)
+                except ProviderError:
+                    log.exception("could not cancel unrecorded batch %s", provider_batch_id)
+                raise _unavailable("the batch could not be recorded, so it was cancelled") from None
+            gw.budgets.reserve(key.key_id, estimate)
         gw.metrics.batches.labels(target.provider, "submitted").inc()
         return JSONResponse(_view(record))
 
