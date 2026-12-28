@@ -9,6 +9,7 @@ variable that holds its key, which Kubernetes fills from Secret Manager.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import socket
 from pathlib import Path
@@ -17,6 +18,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# What compose.yaml falls back to. It is printed in this repository, so it only suits a gateway
+# that nothing beyond its own machine can reach.
+PRINTED_ADMIN_TOKEN = "local-admin-token"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -30,6 +35,9 @@ class Settings(BaseSettings):
     admin_token: str | None = None
     # When set, GET /metrics needs this bearer token.
     metrics_token: str | None = None
+    # The address compose.yaml publishes the gateway's port on, so the gateway knows when other
+    # machines can reach it (open_too_wide). Unset where something else decides that, as on GKE.
+    bind: str | None = None
     # When set, prompt hashes are HMACs under this key, so nobody can confirm a guessed
     # prompt against the request log. Keep it the same across replicas and restarts.
     prompt_hash_key: str | None = None
@@ -59,6 +67,33 @@ class Settings(BaseSettings):
     # Task tags get their own metric labels up to this many; later ones count as "other",
     # so a client inventing tags cannot blow up the metrics.
     task_label_limit: int = 50
+
+    def open_too_wide(self) -> str | None:
+        """Why this gateway must not start, if other machines could reach it with the admin
+        token printed in this repository, or read its metrics with no token at all."""
+        if not self.bind or _this_machine_only(self.bind):
+            return None
+        missing = []
+        if self.admin_token == PRINTED_ADMIN_TOKEN:
+            missing.append("SWITCHYARD_ADMIN_TOKEN")
+        if not self.metrics_token:
+            missing.append("SWITCHYARD_METRICS_TOKEN")
+        if not missing:
+            return None
+        return (
+            f"SWITCHYARD_BIND={self.bind} lets other machines reach it, so it needs "
+            f"{' and '.join(missing)} set too, each to a long random value of your own "
+            "(openssl rand -hex 24)"
+        )
+
+
+def _this_machine_only(address: str) -> bool:
+    if address == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(address.strip("[]")).is_loopback
+    except ValueError:
+        return False
 
 
 # RFC 2606 keeps .invalid from ever resolving.

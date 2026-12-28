@@ -43,6 +43,8 @@ def create_app(
     transports: dict[str, httpx.AsyncBaseTransport] | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
+    if problem := settings.open_too_wide():
+        raise SystemExit(f"The gateway did not start. {problem}.")
     config = config or load_config(settings.config_path)
     store = store or open_store(settings.database_url)
 

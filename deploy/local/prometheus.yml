@@ -8,5 +8,7 @@ rule_files: [/etc/prometheus/slo-rules.yml]
 scrape_configs:
   - job_name: switchyard-gateway
     metrics_path: /metrics
+    # Compose writes this file from SWITCHYARD_METRICS_TOKEN.
+    authorization: {credentials_file: /run/metrics-token}
     static_configs:
       - targets: ["gateway:8080"]
