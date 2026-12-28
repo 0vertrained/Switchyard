@@ -13,7 +13,11 @@ the passwords and tokens are for a laptop only.
 | jaeger | <http://localhost:16686> | traces, through the OpenTelemetry Collector |
 
 The admin token is `local-admin-token` unless `SWITCHYARD_ADMIN_TOKEN` is set when you
-run `make up`.
+run `make up`. That one is printed here for anyone to read, so it only works while the
+gateway's port is bound to this machine. With `SWITCHYARD_BIND` set to an address other
+machines can reach, the gateway starts only once `SWITCHYARD_ADMIN_TOKEN` and
+`SWITCHYARD_METRICS_TOKEN` hold values of your own; put all three in `.env`, with
+`openssl rand -hex 24` for each token. Prometheus picks up the metrics token by itself.
 
 ## Keys
 
@@ -144,6 +148,7 @@ The gateway reads `SWITCHYARD_*` environment variables (see `config.py` for all 
 | `SWITCHYARD_DATABASE_URL` | none (in-memory) | PostgreSQL connection string |
 | `SWITCHYARD_ADMIN_TOKEN` | none (admin API off) | bearer token for `/admin` |
 | `SWITCHYARD_METRICS_TOKEN` | none (open) | bearer token for `/metrics` |
+| `SWITCHYARD_BIND` | none | where Compose publishes the port; beyond this machine, both tokens above must be your own |
 | `SWITCHYARD_PROMPT_HASH_KEY` | none (plain SHA-256) | key for prompt hashes |
 | `SWITCHYARD_MAX_CONCURRENCY` | 512 | requests in flight before 503 |
 | `SWITCHYARD_MAX_REQUEST_BYTES` | 1000000 | largest request body |

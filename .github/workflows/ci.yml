@@ -34,7 +34,8 @@ jobs:
           git diff --exit-code deploy/local/grafana/dashboards
       - name: Objectives and alerts (deploy/local/slo-rules.yml)
         run: |
-          docker run --rm -v "$PWD/deploy/local:/etc/prometheus:ro" --entrypoint promtool \
+          docker run --rm -v "$PWD/deploy/local:/etc/prometheus:ro" \
+            -v /dev/null:/run/metrics-token:ro --entrypoint promtool \
             prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$PWD/deploy/local:/c:ro" --entrypoint promtool \
             prom/prometheus:v3.17.0 test rules /c/slo-rules.test.yml

@@ -6,6 +6,7 @@ translation both ways as well as the gateway's checks and its accounting.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -243,6 +244,45 @@ async def test_a_batch_that_could_overspend_is_refused_before_it_is_sent(batch_e
     capped = await submit(env, await env.new_key(), max_cost_usd=0.001)
     assert capped.status_code == 400 and capped.json()["error"]["code"] == "over_max_cost"
     assert len(api.batches) == 1, "refused batches never reach the provider"
+
+
+async def test_two_batches_sent_together_cannot_both_use_the_same_budget(batch_env) -> None:
+    env, api = batch_env
+    key = await env.new_key(daily_budget_usd=0.008)  # room for one of these, as above
+    [record] = [k for k in await env.store.list_keys() if k.daily_budget_usd == 0.008]
+    provider = env.gateway.providers["claude"]
+    send, arrived, go = provider.submit_batch, asyncio.Event(), asyncio.Event()
+
+    async def slowly(model: str, bodies: list[dict[str, Any]]) -> str:
+        arrived.set()
+        await go.wait()
+        return await send(model, bodies)
+
+    provider.submit_batch = slowly
+    first = asyncio.create_task(submit(env, key))
+    await arrived.wait()
+    # The database knows nothing of the first yet, and a refresh must not forget it either.
+    env.gateway.budgets.set_reserved(await env.store.open_batch_estimates())
+    asyncio.get_running_loop().call_later(5, go.set)  # so a second one let through ends the test
+    second = await submit(env, key)
+    go.set()
+    sent = await first
+    assert sent.status_code == 200, sent.text
+    assert second.status_code == 429 and second.json()["error"]["code"] == "budget_exceeded"
+    assert len(api.batches) == 1
+    # Counted once afterwards, not once held and once reserved.
+    committed = env.gateway.budgets.committed(record.key_id)
+    assert committed == pytest.approx(sent.json()["estimate_usd"])
+
+    # One that fails gives its share back.
+    async def refuses(model: str, bodies: list[dict[str, Any]]) -> str:
+        raise ProviderError("try later", kind="overloaded")
+
+    provider.submit_batch = refuses
+    other = await env.new_key(daily_budget_usd=0.008)
+    assert (await submit(env, other)).status_code >= 500
+    provider.submit_batch = send
+    assert (await submit(env, other)).status_code == 200
 
 
 async def test_a_batch_needs_one_model_with_a_batch_api(batch_env) -> None:

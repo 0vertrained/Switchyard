@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pyarrow.parquet as pq
 import pytest
+from switchyard_gateway.app import create_app
+from switchyard_gateway.config import GatewayConfig, Settings
 from switchyard_gateway.store import MemoryStore, StoreUnavailable
 
-from .conftest import ADMIN, Env, config_with, running_env, sse_events
+from .conftest import ADMIN, BASE_CONFIG, Env, config_with, running_env, sse_events
 
 # ---- the happy path --------------------------------------------------------------------
 
@@ -391,6 +393,32 @@ async def test_metrics_token(tmp_path) -> None:  # type: ignore[no-untyped-def]
         assert (await env.client.get("/metrics")).status_code == 401
         ok = await env.client.get("/metrics", headers={"Authorization": "Bearer m-token"})
         assert ok.status_code == 200
+
+
+@pytest.mark.parametrize("bind", [None, "", "127.0.0.1", "[::1]", "localhost"])
+def test_the_printed_admin_token_is_fine_on_this_machine_alone(bind: str | None) -> None:
+    settings = Settings(admin_token="local-admin-token", bind=bind)
+    assert settings.open_too_wide() is None
+
+
+@pytest.mark.parametrize("bind", ["0.0.0.0", "100.101.102.103", "[::]", "my-server"])  # noqa: S104
+def test_no_start_with_printed_or_missing_tokens_where_others_can_reach_it(bind: str) -> None:
+    def starting(**tokens: str) -> str:
+        with pytest.raises(SystemExit) as stopped:
+            create_app(Settings(bind=bind, **tokens), GatewayConfig.model_validate(BASE_CONFIG))
+        return str(stopped.value)
+
+    both = starting(admin_token="local-admin-token")
+    assert "SWITCHYARD_ADMIN_TOKEN and SWITCHYARD_METRICS_TOKEN" in both
+    metrics_only = starting(admin_token="a-token-of-my-own")
+    assert "SWITCHYARD_ADMIN_TOKEN" not in metrics_only
+    assert "SWITCHYARD_METRICS_TOKEN" in metrics_only
+    admin_only = starting(admin_token="local-admin-token", metrics_token="m-token")
+    assert "SWITCHYARD_METRICS_TOKEN" not in admin_only
+    own = Settings(bind=bind, admin_token="a-token-of-my-own", metrics_token="m-token")
+    assert own.open_too_wide() is None
+    no_admin_api = Settings(bind=bind, metrics_token="m-token")
+    assert no_admin_api.open_too_wide() is None
 
 
 # ---- degraded mode ---------------------------------------------------------------------

@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
 
@@ -80,6 +81,8 @@ class BudgetTracker:
         # What batches sent but not yet counted could still cost, per key. Not reset at
         # midnight: a batch sent late in the day is charged to the day its results arrive.
         self._reserved: dict[str, float] = {}
+        # The same for batches on their way to the provider, which the database can't know yet.
+        self._held: dict[str, float] = {}
 
     def _roll(self, today: date) -> None:
         if today != self.day:
@@ -93,7 +96,8 @@ class BudgetTracker:
 
     def committed(self, key_id: str, today: date | None = None) -> float:
         """Today's spend plus the most that open batches can still add to it."""
-        return self.spent(key_id, today) + self._reserved.get(key_id, 0.0)
+        open_batches = self._reserved.get(key_id, 0.0) + self._held.get(key_id, 0.0)
+        return self.spent(key_id, today) + open_batches
 
     def allows(self, key_id: str, budget: float | None, today: date | None = None) -> bool:
         if budget is None:
@@ -105,11 +109,28 @@ class BudgetTracker:
             self._reserved[key_id] = self._reserved.get(key_id, 0.0) + amount
 
     def release(self, key_id: str, amount: float) -> None:
-        left = self._reserved.get(key_id, 0.0) - amount
+        self._take(self._reserved, key_id, amount)
+
+    @contextmanager
+    def holding(self, key_id: str, amount: float) -> Iterator[None]:
+        """Set an amount aside while a batch is being sent, until it is reserved or has failed.
+
+        Enter this right after the budget check, with no await in between: a second batch sent
+        in the same moment then sees what the first one may cost.
+        """
+        self._held[key_id] = self._held.get(key_id, 0.0) + amount
+        try:
+            yield
+        finally:
+            self._take(self._held, key_id, amount)
+
+    @staticmethod
+    def _take(amounts: dict[str, float], key_id: str, amount: float) -> None:
+        left = amounts.get(key_id, 0.0) - amount
         if left > 1e-12:
-            self._reserved[key_id] = left
+            amounts[key_id] = left
         else:
-            self._reserved.pop(key_id, None)
+            amounts.pop(key_id, None)
 
     def set_reserved(self, totals: dict[str, float]) -> None:
         """Replace reservations with the database's view of open batches."""

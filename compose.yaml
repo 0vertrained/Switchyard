@@ -56,6 +56,11 @@ services:
       SWITCHYARD_CONFIG_PATH: /app/config/${SWITCHYARD_CONFIG:-compose.yaml}
       SWITCHYARD_DATABASE_URL: postgresql://switchyard:switchyard-local-only@postgres:5432/switchyard
       SWITCHYARD_ADMIN_TOKEN: ${SWITCHYARD_ADMIN_TOKEN:-local-admin-token}
+      # Empty, /metrics is open to whatever reaches the port. Prometheus below sends the same one.
+      SWITCHYARD_METRICS_TOKEN: ${SWITCHYARD_METRICS_TOKEN:-}
+      # Where the port is published (ports, below). Beyond this machine, the gateway starts only
+      # with an admin token and a metrics token of your own.
+      SWITCHYARD_BIND: ${SWITCHYARD_BIND:-127.0.0.1}
       SWITCHYARD_PROMPT_HASH_KEY: ${SWITCHYARD_PROMPT_HASH_KEY:-local-only-hash-key}
       SWITCHYARD_REPLICA_ID: gateway-1
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -69,7 +74,8 @@ services:
       HOME_GPU_URL: ${HOME_GPU_URL:-}
       HOME_GPU_API_KEY: ${HOME_GPU_API_KEY:-}
     # Bound to this machine only. On a machine in a Tailscale network, set SWITCHYARD_BIND to
-    # its Tailscale address so other devices on that network, and nothing else, can reach it.
+    # its Tailscale address so other devices on that network, and nothing else, can reach it, and
+    # SWITCHYARD_ADMIN_TOKEN and SWITCHYARD_METRICS_TOKEN to random values of your own.
     ports: ["${SWITCHYARD_BIND:-127.0.0.1}:8080:8080"]
     # Uvicorn lets requests in flight finish for up to 30 s, then the gateway writes its last
     # ledger records and request logs. Docker's default 10 s killed it first, and a request
@@ -99,6 +105,7 @@ services:
       - ./deploy/local/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/local/slo-rules.yml:/etc/prometheus/slo-rules.yml:ro
       - prometheus-data:/prometheus
+    configs: [{source: metrics-token, target: /run/metrics-token}]
     ports: ["127.0.0.1:9090:9090"]
 
   grafana:
@@ -182,3 +189,9 @@ volumes:
   request-logs:
   prometheus-data:
   temporal-state:
+
+# What Prometheus sends the gateway for /metrics. With no token set it still sends a word, which
+# the gateway ignores then: Compose writes no file for an empty value.
+configs:
+  metrics-token:
+    content: ${SWITCHYARD_METRICS_TOKEN:-none}
