@@ -10,15 +10,15 @@
 #
 # What it does, in order:
 #   1. Checks for Docker Desktop and Tailscale, and that the ports it needs are free.
-#   2. Writes .env beside compose.yaml the first time: random admin and hashing keys, the Ollama key, and if you
-#      give one, an Anthropic key for Switchyard to fall back to Claude with. It asks for keys without showing
-#      them. Only your account can read .env.
+#   2. Writes .env beside compose.yaml the first time: random admin, metrics and hashing keys, the Ollama key, and
+#      if you give one, an Anthropic key for Switchyard to fall back to Claude with. It asks for keys without
+#      showing them. Only your account can read .env.
 #   3. Builds and starts the stack with config/ensemble.yaml, and waits for the gateway.
 #   4. Sends one short request through the gateway to Ollama Cloud, with a key made for that and revoked after.
 #      If Ollama turns it down (a usage limit, a wrong key), it says so and goes on.
 #   5. Shares the gateway's port with your tailnet through Tailscale Serve, at http://<this Mac's Tailscale
-#      address>:8080/v1. Everything there needs a key, or the admin token that stays in .env, apart from health
-#      checks and metrics. The dashboards stay on this Mac.
+#      address>:8080/v1. Everything there needs a key, or one of the tokens that stay in .env, apart from health
+#      checks. The dashboards stay on this Mac.
 #   6. The first time, makes Ensemble's key and shows it, once.
 #   7. Offers to let Ensemble's server reach this Mac, which the server's firewall otherwise refuses, and
 #      checks that it can.
@@ -145,7 +145,7 @@ fi
 step "Keys for this Mac"
 [ -n "$(env_get COMPOSE_FILE)" ] || env_put COMPOSE_FILE compose.yaml:deploy/mac/compose.mac.yaml
 [ -n "$(env_get SWITCHYARD_CONFIG)" ] || env_put SWITCHYARD_CONFIG ensemble.yaml
-for name in SWITCHYARD_ADMIN_TOKEN SWITCHYARD_PROMPT_HASH_KEY GRAFANA_ADMIN_PASSWORD; do
+for name in SWITCHYARD_ADMIN_TOKEN SWITCHYARD_METRICS_TOKEN SWITCHYARD_PROMPT_HASH_KEY GRAFANA_ADMIN_PASSWORD; do
   [ -n "$(env_get "$name")" ] || env_put "$name" "$(openssl rand -hex 24)"
 done
 if [ "$ASK_OLLAMA" = yes ] || [ -z "$(env_get OLLAMA_API_KEY)" ]; then
@@ -216,7 +216,7 @@ ts serve --tcp="$TAILNET_PORT" off > /dev/null 2>&1 || true
 ts serve --bg --tcp="$TAILNET_PORT" "tcp://127.0.0.1:$LOCAL_PORT" ||
   stop "Tailscale Serve did not start. What it said is above."
 URL="http://$IP:$TAILNET_PORT/v1"
-say "Your tailnet reaches it at $URL. Calls need a key, and the admin API the token in .env."
+say "Your tailnet reaches it at $URL. Calls need a key, and the admin API and metrics the tokens in .env."
 
 step "Ensemble's key"
 if [ "$NEW_KEY" = yes ]; then result="$(admin key --new || true)"; else result="$(admin key || true)"; fi
